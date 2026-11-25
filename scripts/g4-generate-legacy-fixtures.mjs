@@ -22,6 +22,7 @@ const sources = [
 // 临时测试写入被测源码树的 Tests/ 下，相对导入指向该版本自身的生产代码。
 const sqliteTemplate = `import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { it } from 'vitest';
 import { SqliteStore } from '../../packages/adapters/src/sqlite-store.js';
 
@@ -47,6 +48,11 @@ it('g4 legacy fixture database', async () => {
   store.appendLog('terminal-legacy', 'legacy terminal log line\\n');
   store.putReference('ref-legacy', 'legacy reference content');
   store.close();
+  // WAL 伴生文件在 Windows 上可能残留；checkpoint 并切回 DELETE 日志模式，确保主文件自包含。
+  const db = new Database(join(out, 'legacy.sqlite'));
+  db.pragma('wal_checkpoint(TRUNCATE)');
+  db.pragma('journal_mode = DELETE');
+  db.close();
 });
 `;
 
