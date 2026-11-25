@@ -1,0 +1,50 @@
+{
+  "generatedAt": "2026-11-25T11:17:29.821Z",
+  "sources": [
+    {
+      "commit": "34d8ce8",
+      "schemaVersion": 11,
+      "pi": "0.99.1",
+      "role": "upgrade-source"
+    },
+    {
+      "commit": "5b66d92",
+      "schemaVersion": 16,
+      "pi": "1.5.0",
+      "role": "upgrade-source"
+    },
+    {
+      "commit": "272b37a",
+      "schemaVersion": 16,
+      "pi": "1.6.0",
+      "role": "baseline"
+    }
+  ],
+  "files": [
+    {
+      "name": "legacy-v11-34d8ce8.sqlite",
+      "source": "34d8ce8",
+      "sha256": "dbe9847381d203ba0e8d8125b4de61d01f65c71583d0250f92cf94e7ce8b045b"
+    },
+    {
+      "name": "legacy-v16-5b66d92.sqlite",
+      "source": "5b66d92",
+      "sha256": "ebfebffc00a6d034876e2e702ce16b25de9bf258ddd4fd607085054f3eb7abb3"
+    },
+    {
+      "name": "baseline-head-272b37a.sqlite",
+      "source": "272b37a",
+      "sha256": "7acf8af6566f1751d67c73cd918d69fcb4f792fe5f92b035dd0f1b347f035f01"
+    },
+    {
+      "name": "pi-15-5b66d92-session.jsonl",
+      "source": "5b66d92",
+      "sha256": "5c51563c7b79c03ff398c25eff4ba9b4651b15ffb38604f48ef51f07f4903cf2"
+    },
+    {
+      "name": "pi-0991-34d8ce8-session.jsonl",
+      "source": "pi-0991-history.jsonl（真实 0.99.1 SDK 生成）",
+      "sha256": "643e3bf1ce9e2c9c9d120bede520d56cc3e1be8c99fccf2937f9d326063f6138"
+    }
+  ]
+}
