@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SshTransport, SshCommandTerminal } from '@cloudhelm/adapters';
-import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
+import type { RuntimeCall, RuntimeHost } from '@cloudhelm/contracts/runtime';
 import { securityWorker } from './security-worker-fixture.js';
 
 vi.mock('electron', () => ({ safeStorage: { isEncryptionAvailable: () => false } }));
@@ -80,7 +80,8 @@ describe('G4-A：单一写路径（运行时守卫）', () => {
     try {
       const task = f.task('g4-single-write-path-no-session-dir');
       const profile = { provider: 'cloudhelm-custom', modelId: 'fixture', apiKey: 'fixture-only', baseUrl: 'http://127.0.0.1:9' };
-      await expect(f.server.dispatch({ method: 'start-task', task, hosts: [host], profile }))
+      // 载荷缺 sessionDirectory：模拟绕过类型检查的 IPC 输入（被攻陷的 renderer）。
+      await expect(f.server.dispatch({ method: 'start-task', task, hosts: [host], profile } as unknown as RuntimeCall))
         .rejects.toThrow('Native session binding required');
     } finally { await f.close(); }
   });
