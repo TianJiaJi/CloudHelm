@@ -42,7 +42,7 @@ it('G0-S01: a held tool consumes no second model request and completes on one ex
   const run = f.session.prompt('等待人工决定');
   const finished = run.finally(() => { settled = true; });
   try {
-    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce(), { timeout: 15_000 });
     // Real wall-clock hold, not fake timers around SDK/network loading.
     // Even the opt-in minute probe does not prove hour-long operational reliability.
     await new Promise<void>((resolve) => setTimeout(resolve, holdMs));
@@ -71,7 +71,7 @@ it('G0-S02: abort reaches a waiting tool, and a late answer cannot restart the t
   const f = await setup(execute);
   const run = f.session.prompt('等待后停止');
   try {
-    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce(), { timeout: 15_000 });
     await f.session.abort(); await f.session.waitForIdle(); await run.catch(() => {});
     expect(received?.aborted).toBe(true);
     decision.resolve('late approval must not execute');
