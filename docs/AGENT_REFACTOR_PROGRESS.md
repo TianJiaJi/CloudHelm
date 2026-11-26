@@ -22,7 +22,7 @@
 | G1 收尾 | 全量串行与构建通过 | 341 个测试文件通过、4 环境跳过；3086 项通过、6 环境跳过、0 失败；类型/四项 lint/生产构建通过；模式二协议引起的 3 处集成测试预期已对齐（独立审核需显式 dedicated reviewer，自审为默认路径） | 真实主机/付费模型授权的验收仍按计划留待 G3 |
 | G2 核验、写锁及一次确认恢复 | 全部子批交付，全量串行与构建通过 | `f9fdd4a` 统一恢复用例的三种具名处置（拒绝/仅解除/接受并继续，恢复决策持久化）；`781b545` 显式逻辑上下文契约（默认 cwd/环境配置随任务显式下发）；`dbab5ca` 业务失联的记录与重建分支（断线归约、recordConnectionLoss、已交接未知不重放）；`2d8b0f2` 收敛长作业观察与精确停止（OBSERVATION_LIMITS 具名常量、onObservationTimeout 钩子、expireObservation unknown 结算、迟到退出仍记账）；345 个测试文件通过、4 环境跳过；3135 项通过、6 环境跳过、0 失败；类型/四项 lint/生产构建通过；补齐批次外 server-preparation 假 runner 的 recordConnectionLoss 桩 | 真实主机/付费模型授权的验收仍按计划留待 G3 |
 | G3 隔离真机对照 | 隔离真机验收完成 | [恢复交互](G3_REAL_MACHINE_REPORT.md)、[写操作失联与新旧受阻对照](G3_REAL_MACHINE_SUPPLEMENT_REPORT.md)、[提权路线](G3_PRIVILEGE_ROUTE_REPORT.md)、[正向部署与发布断线](G3_PUBLISH_ACCEPTANCE_REPORT.md)：`e484c25` 在隔离 VM 完成受控 `su` 部署，健康端点 HTTP 200；发布认证窗口断连后结果保持 unknown，先核验对账、再新提案，未自动重发 | 发布守卫异常拒绝与提交前哈希强制检查仍待加固；认证窗口断连不代表已验证提交中途失联；不外推生产准入或模型请求数改善 |
-| G4 受控切换 | 未开始 | 无新证据 | 数据/会话/未决账兼容、单一路由、移除旧入口 |
+| G4 受控切换 | 验收完成 | [G4 切换验收报告](G4_CUTOVER_ACCEPTANCE_REPORT.md)：G4-01~06 全过——历史兼容（v11/v16 真实 fixtures 升级、迁移中断回滚、Pi 0.99.1 会话恢复）、审批切换与单一派发契约、崩溃边界八故障点、恢复停用演练与手册；隔离 VM 真机 4 场景（crash-approval r4、crash-dispatched r1、crash-auth r2、lock-bypass r7 全绿）；Pi 1.5.0→1.6.0 升级验证；全量门禁 3230 项通过、构建通过 | 发布守卫加固（G3 遗留）仍为后续；不代表生产发布批准；G5/G6 未开始 |
 | G5 工具及人工底座收敛 | 未开始 | 无本轮交付证据 | 五域、有界 Schema、人工回归与审计盲区 |
 | G6 Skills/MCP/多主机/子代理 | 未开始 | 既有草稿/资源不计作完成 | 各自授权、披露、隔离与恢复验收 |
 
@@ -47,6 +47,7 @@
 - [G1-H PTY/会话启动许可](AGENT_REFACTOR_G1_PTY_SESSION_CLAIM_REPORT.md)
 - [G1-I 后台setsid启动许可](AGENT_REFACTOR_G1_BACKGROUND_CLAIM_REPORT.md)
 - [G1-J SFTP文件路线许可](AGENT_REFACTOR_G1_SFTP_CLAIM_REPORT.md)
+- [G4 受控切换验收](G4_CUTOVER_ACCEPTANCE_REPORT.md)
 
 历史失败保留在对应报告；复跑通过不追认先前失败链。
 
@@ -73,3 +74,5 @@ G1-L（模式三）验证后以“建立预授权范围的裁决契约”提交�
 G2 四个子项验证后分别以“统一恢复用例的三种具名处置”、“建立显式逻辑上下文契约”、“统一业务失联的记录与重建分支”、“收敛长作业观察与精确停止”提交本地分支，不 push；本报告和代码同一提交，准确哈希以本地 `git log` 为准。
 
 G2 收尾补齐批次外测试桩缺失后，全量串行（345 个测试文件通过、3135 项通过、6 环境跳过、0 失败）与生产构建通过，以“收尾G2核验写锁与一次确认恢复”提交本地分支，不 push。本轮全量两度出现 `conversation-cleanup` 两个 junction 用例失败（各约 31.3 秒同步阻塞后 EPERM），定位为本机 360 主动防御（ZhuDongFangYu 服务）对长跑进程创建 reparse point 的间歇性行为拦截：单文件隔离运行、裸 Node 脚本与 1500 次 churn 循环均通过，第三次全量在未改动 360 的情况下亦通过。若全量再出现“仅 junction/符号链接用例、30 秒级阻塞后 EPERM”的失败模式，先按环境干扰排查，不要当作代码回归。
+
+G4 按任务书小批交付：Pi 升级（`24ed086`、`89b6169`）、G4-A fixtures 与入口对照（`dc82adc`、`2ebf830`）、G4-01 契约（`f8c74fc`）、G4-02/03 契约（`e8f7d2f`）、G4-04 契约（`f2ad717`）、G4-05 演练与手册（`424c900`）各自独立提交本地分支，不 push。VM 真机 4 场景、全量门禁与验收报告随“完成G4受控切换验收与真机补充”提交，准确哈希以本地 `git log` 为准。
