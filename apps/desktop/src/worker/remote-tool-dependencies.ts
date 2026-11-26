@@ -21,6 +21,8 @@ export interface RemoteToolDependencies {
   ensureTerminal(hostId: string, sessionId?: string): Promise<string>;
   selectElevation?: import('./privileged-access.js').PrivilegedTaskAccess['selectElevation'];
   elevationBinding?(host: RuntimeHost): string | undefined;
+  withPublishPackage?(host: RuntimeHost, plan: import('@cloudhelm/contracts').PublishPackageView, signal: AbortSignal,
+    run: () => ReturnType<RemoteToolDependencies['runOperation']>): ReturnType<RemoteToolDependencies['runOperation']>;
   requestRoot?(host: RuntimeHost, command: string, cwd: string, reason: string, signal?: AbortSignal, method?: import('@cloudhelm/core').PrivilegeMethod): Promise<unknown>;
   scope(host: RuntimeHost, terminalId: string, cwd?: string): OperationScope;
   runOperation(gate: SafetyGate, operation: ProposedOperation, signal: AbortSignal | undefined, hostLabel: string, onFileInspection?: import('@cloudhelm/core').ExecutionOptions['onFileInspection']): Promise<{ result?: import('@cloudhelm/core').OperationResult; readOnly?: boolean; content: Array<{ type: 'text'; text: string }>; details: unknown; structuredContent?: unknown; isError: boolean }>;

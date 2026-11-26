@@ -392,6 +392,15 @@ export function retainOperationResolution(previous: OperationView | undefined, i
   return { ...incoming, reconciledAt: previous.reconciledAt, reconciliation: previous.reconciliation };
 }
 
+/** Display-only projection; never an approval or an execution permit. */
+export interface PublishPackageView {
+  id: string;
+  files: readonly {
+    path: string; sha256: string; bytes: number; owner: string; mode: string;
+    operationIds: readonly [string, string, string];
+  }[];
+}
+
 export interface ApprovalView {
   id: string;
   taskId: string;
@@ -406,6 +415,7 @@ export interface ApprovalView {
   targets?: string[];
   recovery?: string;
   preview: string;
+  publishPackage?: PublishPackageView;
   expiresAt: number;
   /** Absolute renewal ceiling enforced by the worker server. */
   hardExpiresAt?: number;

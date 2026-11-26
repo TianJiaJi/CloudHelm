@@ -20,7 +20,7 @@ import { taskContextSnapshot } from './task-context.js';
 import { TaskProgress } from './task-progress.js';
 import { observeProgressTools } from './task-progress-observer.js';
 import { RequestBudgetError, PrivilegeError, privilegeGuidance, safeDiagnostic, type ConversationSession, type SessionStorage, type DiagnosticEvent, type OperationResult, type OperationExecutor, type OperationScope, type ScriptInspector } from '@cloudhelm/core';
-import type { LocalScope, OperationView, InterruptionSource, UserInterruption, PreauthorizationScope, ReviewMode, ResumeReason, TaskStatus, TaskView } from '@cloudhelm/contracts';
+import type { LocalScope, OperationView, InterruptionSource, UserInterruption, PreauthorizationScope, PublishPackageView, ReviewMode, ResumeReason, TaskStatus, TaskView } from '@cloudhelm/contracts';
 import { isActiveTaskStatus, mergeConnectionLosses } from '@cloudhelm/contracts';
 import type { RuntimeHost, RuntimeProfile } from '@cloudhelm/contracts/runtime';
 import { deriveInputIntent } from './task-intent.js';
@@ -28,6 +28,8 @@ import { ExecutionScheduler } from './execution-scheduler.js';
 import { IntentManager } from './intent-manager.js';
 import { RecoveryManager } from './recovery-manager.js';
 import { createRemoteTools } from './remote-tools.js';
+import type { RemoteToolDependencies } from './remote-tool-dependencies.js';
+import { blockedOperationFeedback } from './operation-feedback.js';
 import { createTaskPrompt } from './task-prompt.js';
 import { WorkJournal } from './work-journal.js';
 import { LocalFileAccess } from './local-file-access.js';
@@ -36,6 +38,7 @@ import { classifyConnectionLoss, connectionLossText } from './connection-loss.js
 
 export class TaskRunner {
   private readonly elevationRoutes = new ElevationRouteMemory();
+  private activePublishPackage?: PublishPackageView;
   private profile: RuntimeProfile;
   private readonly journal: WorkJournal;
   private readonly verification: VerificationRoundTracker;
@@ -88,7 +91,11 @@ export class TaskRunner {
       (value) => signals.event({ type: 'logical-context', taskId: task.id, value }));
     this.execution = new ExecutionScheduler({
       task, hosts: this.hosts, terminal, executor, analyzer: this.analyzer, scripts,
-      signals, privileged: this.privileged, environment: this.environment,
+      signals: { ...signals, requestApproval: (approval) => {
+        const plan = this.activePublishPackage;
+        return signals.requestApproval(plan?.files.some((file) => file.operationIds.includes(approval.operationId))
+          ? { ...approval, publishPackage: plan } : approval);
+      } }, privileged: this.privileged, environment: this.environment,
       priorOperations, progress: this.progress, terminalPool: this.terminalPool,
       reviews: this.reviews,
       journal: () => this.journal,
@@ -191,6 +198,8 @@ export class TaskRunner {
       selectElevation: selectElevation && ((host, operation, signal) => this.elevationRoutes.choose(host.id,
         () => this.elevationBinding(host), () => selectElevation(host, operation, signal), signal)),
       elevationBinding: (host) => this.elevationBinding(host),
+      withPublishPackage: this.privileged?.previewPublishPackage
+        ? (host, plan, signal, run) => this.withPublishPackage(host, plan, signal, run) : undefined,
       requestRoot: async (host, command, cwd, reason, signal, method) => {
         this.assertRemoteActive();
         if (!this.privileged) throw new Error('Root sessions unavailable');
@@ -565,6 +574,24 @@ export class TaskRunner {
       taskId: this.task.id, value: completion.verificationState ?? undefined });
     if (completion.status === 'answered') this.verification.close(this.task.id);
     this.setStatus(completion.status, completion.summary, completion.resumeReason);
+  }
+
+  private async withPublishPackage(host: RuntimeHost, plan: PublishPackageView, signal: AbortSignal,
+    run: () => ReturnType<RemoteToolDependencies['runOperation']>) {
+    const fail = (code: string, text: string) => blockedOperationFeedback(plan.id, code, text);
+    if (this.activePublishPackage) return fail('publish-package-busy', '当前任务已有发布工作包；未执行新的工作包。');
+    const binding = this.elevationBinding(host);
+    if (!binding) return fail('publish-package-unavailable', '工作包的主机绑定不可用。未执行。');
+    this.activePublishPackage = plan;
+    try {
+      let acknowledged: boolean;
+      try { acknowledged = await this.privileged!.previewPublishPackage!(host, plan, signal); }
+      catch { return fail('publish-package-preview-interrupted', '工作包清单确认被中断。未执行。'); }
+      if (signal.aborted || binding !== this.elevationBinding(host))
+        return fail('publish-package-invalidated', '工作包的安全绑定已变化。未执行。');
+      if (!acknowledged) return fail('publish-package-cancelled', '清单未确认，未提交审批或远端操作。');
+      return await run();
+    } finally { if (this.activePublishPackage === plan) this.activePublishPackage = undefined; }
   }
 
   invalidateElevation(): void { this.elevationRoutes.invalidate(); }

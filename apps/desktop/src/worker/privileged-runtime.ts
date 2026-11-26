@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { PrivilegedSessions, type SafetyGate, type TerminalManager } from '@cloudhelm/application';
 import { BashAnalyzer, SshAuthenticationError, SshTransport } from '@cloudhelm/adapters';
 import { NativeSessionTerminal } from '@cloudhelm/adapters';
-import { PrivilegeError, sudoContextCommand, type PrivilegeMethod } from '@cloudhelm/core';
+import { PrivilegeError, redactOutput, sudoContextCommand, type PrivilegeMethod } from '@cloudhelm/core';
 import type { CommandExecutionOptions, ExecutionFailureFact, ExecutionOptions, OperationExecutor, OperationResult, OperationIntent, ProposedOperation, RawTerminal } from '@cloudhelm/core';
-import type { InputRequestView } from '@cloudhelm/contracts';
+import type { InputRequestView, PublishPackageView } from '@cloudhelm/contracts';
 import { runtimeSshCredentials } from '@cloudhelm/contracts/runtime';
 import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
 import type { PrivilegedTaskAccess } from './privileged-access.js';
@@ -76,6 +76,7 @@ export class PrivilegedRuntime implements OperationExecutor {
     return {
       selectElevation: (host, operation, signal) => this.selectElevation(taskId, host, operation, signal),
       elevationConnectionGeneration: (hostId) => this.deps.ssh.connectionGeneration(hostId),
+      previewPublishPackage: (host, plan, signal) => this.previewPublishPackage(taskId, host, plan, signal),
       request: (host, command, cwd, reason, goal, gate, signal, intent, method) => this.request(taskId, host, command, cwd, reason, goal, gate, signal, intent, method),
       prepare: async (operation) => { if (operation.scope.taskId !== taskId) throw new Error('Context outside task'); return this.prepare(operation); },
       sudoContexts: () => [...this.entries.values()].flatMap((entry) => {
@@ -105,6 +106,28 @@ export class PrivilegedRuntime implements OperationExecutor {
       }),
       close: () => this.closeTask(taskId)
     };
+  }
+
+  private async previewPublishPackage(taskId: string, host: RuntimeHost, plan: PublishPackageView, signal: AbortSignal): Promise<boolean> {
+    if (this.requesting.has(taskId)) throw new Error('Privileged confirmation already pending');
+    signal.throwIfAborted();
+    const controller = new AbortController();
+    const first = plan.files[0];
+    if (!first || plan.files.length !== 2) return false;
+    this.requesting.set(taskId, controller);
+    const accept = '查看后继续逐项审核';
+    const lifetime = AbortSignal.any([signal, controller.signal]);
+    try {
+      const answer = await this.deps.input({ taskId, hostId: host.id, operationId: first.operationIds[0], kind: 'confirmation',
+        title: '特权发布工作包 · 只新建', choices: [accept],
+        explanation: ['两项按顺序执行，每项分别暂存、建立候选、提交并回读。任一步失败或结果不明即停止，不回滚、不重发。',
+          ...plan.files.map((file, i) => `${i + 1}. ${redactOutput(file.path)} · ${file.bytes} 字节 · ${file.owner} ${file.mode}\nSHA-256：${file.sha256}`),
+          '继续只表示确认查看清单，不是操作批准。每步仍独立审核，密码只在私有认证窗口输入。'].join('\n') }, lifetime);
+      lifetime.throwIfAborted();
+      return answer === accept;
+    } finally {
+      if (this.requesting.get(taskId) === controller) this.requesting.delete(taskId);
+    }
   }
 
   private async selectElevation(taskId: string, host: RuntimeHost,

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { Type, type Static } from 'typebox';
 import { buildPublishPlan, candidateExitCode, candidateExitPhase, commitExitCode, commitExitPhase, parsePublishHash, type BusinessTool } from '@cloudhelm/core';
 import type { SafetyGate } from '@cloudhelm/application';
+import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
 import { AdjudicationSchema } from '@cloudhelm/contracts';
 import type { RemoteToolDependencies } from './remote-tool-dependencies.js';
 import { blockedOperationFeedback } from './operation-feedback.js';
@@ -10,12 +11,38 @@ import { hasJournalCredentials } from './journal-secrets.js';
 
 type ElevationRouteChoice = Awaited<ReturnType<NonNullable<RemoteToolDependencies['selectElevation']>>>;
 
-const parameters = Type.Object({ hostId: Type.String(),
+const fileFields = {
   path: Type.String({ minLength: 2, maxLength: 4096 }),
   content: Type.String({ minLength: 1, maxLength: 1048576 }),
   mode: Type.Optional(Type.String({ pattern: '^[0-7]{3}$' })),
-  owner: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$' })),
+  owner: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+$' }))
+};
+export const PublishFileSchema = Type.Object(fileFields, { additionalProperties: false });
+const parameters = Type.Object({ hostId: Type.String(), ...fileFields,
   adjudications: Type.Optional(Type.Array(AdjudicationSchema, { maxItems: 8 })) }, { additionalProperties: false });
+
+type Feedback = Awaited<ReturnType<RemoteToolDependencies['runOperation']>>;
+type FileRequest = Static<typeof PublishFileSchema> & Pick<Static<typeof parameters>, 'adjudications'>;
+
+/** Generate exact bytes, commands and operation IDs before any remote effect. */
+export function preparePublishFile(id: string, request: FileRequest) {
+  const { path: targetPath, content, mode = '644', owner = 'root:root' } = request;
+  const contentBytes = Buffer.byteLength(content, 'utf8');
+  if (contentBytes > 1_048_576) return { ok: false as const, feedback: blockedOperationFeedback(id, 'invalid-publish-content',
+    '内容超过 1 MiB 上限；未分配终端，未执行任何操作。') };
+  if (hasJournalCredentials(content)) return { ok: false as const, feedback: blockedOperationFeedback(id, 'content-contains-credentials',
+    '内容中检测到可识别凭据；发布通道不承载秘密。未执行任何操作。') };
+  const nonce = randomBytes(16).toString('hex');
+  const recipe = { targetPath, contentSha256: createHash('sha256').update(content, 'utf8').digest('hex'),
+    contentBytes, mode, owner, stagingPath: `/tmp/.cloudhelm-publish-${nonce}.staging`, nonce };
+  const plan = path.posix.normalize(targetPath) === targetPath ? buildPublishPlan(recipe) : undefined;
+  if (!plan) return { ok: false as const, feedback: blockedOperationFeedback(id, 'invalid-publish-target',
+    '目标必须是规范化的绝对 POSIX 路径；属主和权限必须明确。未执行任何操作。') };
+  return { ok: true as const, file: Object.freeze({ content, recipe: Object.freeze(recipe), plan: Object.freeze(plan),
+    stagingId: randomUUID(), candidateId: randomUUID(), commitId: randomUUID(), adjudications: request.adjudications }) };
+}
+
+export type PreparedPublishFile = Extract<ReturnType<typeof preparePublishFile>, { ok: true }>['file'];
 
 function note(feedback: Awaited<ReturnType<RemoteToolDependencies['runOperation']>>, addition: string):
   Awaited<ReturnType<RemoteToolDependencies['runOperation']>> {
@@ -51,26 +78,19 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
       const host = deps.hosts.find((entry) => entry.id === params.hostId);
       if (!host) return { content: [{ type: 'text' as const, text: 'Host is outside the conversation authorization scope' }],
         details: { code: 'out-of-scope-host' }, isError: true };
-      const targetPath = path.posix.normalize(params.path);
-      const content = params.content;
-      const contentBytes = Buffer.byteLength(content, 'utf8');
-      const contentSha256 = createHash('sha256').update(content, 'utf8').digest('hex');
-      if (contentBytes > 1_048_576) return blockedOperationFeedback(_id, 'invalid-publish-content',
-        '内容超过 1 MiB 上限；未分配终端，未执行任何操作。');
-      if (hasJournalCredentials(content)) return blockedOperationFeedback(_id, 'content-contains-credentials',
-        '内容中检测到可识别凭据；发布通道不承载秘密。请改用受控凭据通道或去除凭据后重新提案。未执行任何操作。');
-      const nonce = randomBytes(16).toString('hex');
-      const stagingPath = `/tmp/.cloudhelm-publish-${nonce}.staging`;
-      const mode = params.mode ?? '644';
-      const owner = params.owner ?? 'root:root';
-      const recipeInput = { targetPath, contentSha256, contentBytes, mode, owner, stagingPath, nonce };
-      const plan = buildPublishPlan(recipeInput);
-      if (!plan) return blockedOperationFeedback(_id, 'invalid-publish-target',
-        '目标必须是规范化的绝对 POSIX 路径（非 /、无结尾斜杠、无 .. 或控制字符），owner 形如 user:group，mode 为三位八进制。未执行任何操作。');
+      const prepared = preparePublishFile(_id, params);
+      return prepared.ok ? executePreparedPublish(deps, gate, _id, host, prepared.file, signal) : prepared.feedback;
+    }
+  };
+}
+
+export async function executePreparedPublish(deps: RemoteToolDependencies, gate: SafetyGate, _id: string,
+  host: RuntimeHost, file: PreparedPublishFile, signal?: AbortSignal): Promise<Feedback> {
+      const { plan, recipe: recipeInput, content, adjudications, stagingId, candidateId: candidateOperationId, commitId } = file;
+      const { targetPath, contentBytes, contentSha256, mode, owner, stagingPath } = recipeInput;
       // The publish channel only ever dispatches the su wrap, so the route
       // choice must exist, be explicitly confirmed, and be su — otherwise
       // nothing at all is allocated, staged or dispatched.
-      const candidateOperationId = randomUUID();
       if (!deps.selectElevation) return blockedOperationFeedback(_id, 'route-confirmation-unavailable',
         '无法请求特权路线确认：发布只经显式确认的 su 路线执行。未分配终端，未执行任何操作。');
       let route: ElevationRouteChoice;
@@ -92,9 +112,9 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
       const current = () => routeCurrent() && deps.scope(host, terminalId, '/').terminalGeneration === scope.terminalGeneration;
       const invalidated = (message: string) => blockedOperationFeedback(_id, 'elevation-selection-invalidated', message);
       if (!current()) return invalidated('路线确认已失效：未暂存，未派发发布操作。需要发布时请重新提案。');
-      const staging = await deps.runOperation(gate, { id: randomUUID(), kind: 'write-file', path: stagingPath, content,
+      const staging = await deps.runOperation(gate, { id: stagingId, kind: 'write-file', path: stagingPath, content,
         createOnly: true, delegationId: randomUUID(), toolCallId: _id,
-        ...(params.adjudications ? { adjudications: params.adjudications } : {}),
+        ...(adjudications ? { adjudications } : {}),
         scope }, signal, host.label);
       if (staging.isError || staging.result?.status !== 'succeeded' || staging.result.exitCode !== 0)
         return note(staging, '暂存未完成：未尝试特权发布，目标未被修改。暂存失败需要核验时按原操作记录处理，不要重放。');
@@ -103,7 +123,7 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
       const rootCommand = (phase: 'candidate' | 'commit', operationId: string) => ({ id: operationId, kind: 'command' as const,
         command: phase === 'candidate' ? plan.wrappedCandidateCommand : plan.wrappedCommitCommand,
         publishRecipe: { phase, input: recipeInput }, privilege: 'root' as const, delegationId: randomUUID(), toolCallId: _id,
-        ...(params.adjudications ? { adjudications: params.adjudications } : {}),
+        ...(adjudications ? { adjudications } : {}),
         scope: { ...scope, runAs: 'root' } });
       if (!current()) return invalidated(`路线确认已失效：暂存 ${stagingPath} 已完成，未派发候选或提交操作。不要重放。`);
       const candidate = await deps.runOperation(gate, rootCommand('candidate', candidateOperationId), signal, host.label);
@@ -120,7 +140,7 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
       if (observedCandidateHash !== contentSha256) return { ...candidate, isError: true, content: [{ type: 'text' as const,
         text: `${candidate.content.map((part) => part.text).join('\n')}\n候选哈希未通过独立核对（观测 ${observedCandidateHash ?? '无有效哈希行'}，审核 ${contentSha256}）：不发送提交操作。候选 ${plan.candidatePath} 与暂存 ${stagingPath} 保留供人工核验，目标未被修改。不要重放本次发布。` }] };
       if (!current()) return invalidated(`路线确认已失效：未派发提交操作。请只读核验暂存 ${stagingPath} 和候选 ${plan.candidatePath}，不要重放。`);
-      const commit = await deps.runOperation(gate, rootCommand('commit', randomUUID()), signal, host.label);
+      const commit = await deps.runOperation(gate, rootCommand('commit', commitId), signal, host.label);
       const commitResult = commit.result;
       if (!commitResult) return note(commit, `提交操作未进入执行；候选 ${plan.candidatePath} 与暂存 ${stagingPath} 保留，目标未被修改。不要重放。`);
       const commitPhase = commitExitPhase(commitResult.exitCode);
@@ -137,6 +157,4 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
       if (commitPhase === 'committed-unverified') return { ...commit, isError: true, content: [{ type: 'text' as const,
         text: `${commit.content.map((part) => part.text).join('\n')}\n目标 ${targetPath} 已提交，但独立回读未通过：必须人工核验目标内容与元数据，禁止重放发布、删除后重建或盲目补偿；核验结论记录后再决定下一步。` }] };
       return note(commit, `提交结果未知（exit ${commitResult.exitCode ?? 'unknown'}）：请先以只读方式核验目标 ${targetPath} 与候选 ${plan.candidatePath}，不要重放发布。`);
-    }
-  };
 }
