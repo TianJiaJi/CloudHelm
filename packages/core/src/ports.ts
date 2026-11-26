@@ -103,6 +103,7 @@ export interface TerminalLease {
 
 export interface CommandExecutionOptions {
   sudoAuthorization?: boolean;
+  publishRecipe?: import('./publish-plan.js').PublishRecipe;
   executionChannel?: 'native-exec' | 'native-pty' | 'native-background';
   claimStart?: (target: NativeStartTarget) => boolean;
 }

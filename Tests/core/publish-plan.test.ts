@@ -9,32 +9,30 @@ const scope = { taskId: 'task', hostId: 'host', terminalId: 'terminal', terminal
   cwd: '/', loginAs: 'user', runAs: 'user', protectedPaths: [], allowedWorkingRoots: [], goal: 'publish' };
 
 describe('publish plan', () => {
-  it('builds two literal scripts and their su wraps for the plan input', () => {
+  it('builds backend-defined scripts and their su wraps without embedding the file bytes', () => {
     const plan = buildPublishPlan(input);
     expect(plan).toBeDefined();
-    expect(plan!.candidateScript).toContain('test -c /dev/full || exit 12');
     expect(plan!.candidateScript).toContain(`test ! -e '${input.targetPath}' || exit 10`);
     expect(plan!.candidateScript).toContain(`test ! -L '${input.targetPath}' || exit 10`);
     expect(plan!.candidateScript).toContain(`test ! -L '${input.stagingPath}' || exit 11`);
     expect(plan!.candidateScript).toContain(`test -f '${input.stagingPath}' || exit 11`);
-    expect(plan!.candidateScript).toContain(`find '${input.stagingPath}' -maxdepth 0 -type f -size 128c -fprint /dev/full && exit 11`);
-    expect(plan!.candidateScript).toContain(`dd if='${input.stagingPath}' of='${plan!.candidatePath}' conv=excl || exit 13`);
+    expect(plan!.candidateScript).toContain(`match=$(find '${input.stagingPath}' -maxdepth 0 -type f -size 128c -printf 'match') || exit 11`);
+    expect(plan!.candidateScript).toContain('test "$match" = match || exit 11');
+    expect(plan!.candidateScript).toContain('umask 077 || exit 13');
+    expect(plan!.candidateScript).toContain(`dd if='${input.stagingPath}' of='${plan!.candidatePath}' iflag=nofollow,nonblock,count_bytes count=129 conv=excl || exit 13`);
     expect(plan!.candidateScript).toContain(`chmod '600' '${plan!.candidatePath}'`);
     expect(plan!.candidateScript).not.toContain(`chown '${input.owner}' '${plan!.candidatePath}'`);
     expect(plan!.candidateScript).toContain(`sha256sum '${plan!.candidatePath}'`);
     expect(plan!.candidateScript).toContain('cloudhelm-publish: candidate ready');
-    expect(plan!.commitScript).toContain('test -c /dev/full || exit 21');
     expect(plan!.commitScript).toContain(`test ! -e '${input.targetPath}' || exit 20`);
     expect(plan!.commitScript).toContain(`test ! -L '${input.targetPath}' || exit 20`);
     expect(plan!.commitScript).toContain(`test -f '${plan!.candidatePath}' || exit 21`);
-    expect(plan!.commitScript).toContain(`find '${plan!.candidatePath}' -maxdepth 0 -type f -user root -perm 600 -fprint /dev/full && exit 21`);
+    expect(plan!.commitScript).toContain(`match=$(find '${plan!.candidatePath}' -maxdepth 0 -type f -user root -links 1 -perm 600 -printf 'match') || exit 21`);
     expect(plan!.commitScript).toContain(`ln -T '${plan!.candidatePath}' '${input.targetPath}' || exit 20`);
     expect(plan!.commitScript).toContain(`chown '${input.owner}' '${input.targetPath}' || exit 22`);
     expect(plan!.commitScript).toContain(`chmod '644' '${input.targetPath}' || exit 22`);
-    expect(plan!.commitScript).toContain(`find '${input.targetPath}' -maxdepth 0 -type f -user 'root' -group 'root' -perm 644 -fprint /dev/full && exit 22`);
-    // The candidate hash is emitted at the commit boundary before the link,
-    // and the committed hash after it; parsePublishHash tells them apart by path.
-    const boundaryIndex = plan!.commitScript.indexOf(`sha256sum '${plan!.candidatePath}'`);
+    expect(plan!.commitScript).toContain(`match=$(find '${input.targetPath}' -maxdepth 0 -type f -user 'root' -group 'root' -perm 644 -printf 'match') || exit 22`);
+    const boundaryIndex = plan!.commitScript.indexOf(`test "$boundary" = '${input.contentSha256}  ${plan!.candidatePath}' || exit 21`);
     const linkIndex = plan!.commitScript.indexOf(`ln -T '${plan!.candidatePath}'`);
     const targetHashIndex = plan!.commitScript.indexOf(`sha256sum '${input.targetPath}'`);
     expect(boundaryIndex).toBeGreaterThan(-1);
@@ -49,17 +47,12 @@ describe('publish plan', () => {
     expect(plan!.wrappedCommitCommand).toContain("cd '\\''/'\\'' || exit 125\n");
     expect(Buffer.byteLength(plan!.wrappedCandidateCommand, 'utf8')).toBeLessThanOrEqual(8000);
     expect(Buffer.byteLength(plan!.wrappedCommitCommand, 'utf8')).toBeLessThanOrEqual(8000);
-    // Literal-only bodies: the credential-bound native PTY su route refuses
-    // pipelines, redirections and expansions inside the quoted -c payload
-    // (logical || and && are allowed), and the reviewed content hash itself
-    // never travels through command text.
     for (const script of [plan!.candidateScript, plan!.commitScript]) {
-      expect(script).not.toContain('$');
+      expect(script).not.toContain('/dev/full');
       expect(script).not.toContain('`');
       expect(script).not.toContain('>');
       expect(script).not.toContain('<');
       expect(script).not.toMatch(/(?<!\|)\|(?!\|)/u);
-      expect(script).not.toContain(input.contentSha256.slice(0, 32));
     }
   });
 
@@ -67,32 +60,38 @@ describe('publish plan', () => {
     const plan = buildPublishPlan({ ...input, targetPath: '/opt/apps/demo/config.yaml' });
     expect(plan).toBeDefined();
     for (const component of ['/', '/opt', '/opt/apps', '/opt/apps/demo']) {
-      expect(plan!.candidateScript).toContain(`test -d '${component}' || exit 12`);
-      expect(plan!.candidateScript)
-        .toContain(`find '${component}' -maxdepth 0 -type d -user root ! -perm -020 ! -perm -002 -fprint /dev/full && exit 12`);
+      for (const [script, code] of [[plan!.candidateScript, 12], [plan!.commitScript, 21]] as const)
+        expect(script).toContain(`match=$(find '${component}' -maxdepth 0 -type d -user root ! -perm -020 ! -perm -002 -printf 'match') || exit ${code}`);
     }
   });
 
   it('produces wrapped commands the real analyzer accepts for the native PTY su route', async () => {
     const plan = buildPublishPlan(input);
     const analyzer = new BashAnalyzer();
-    for (const wrapped of [plan!.wrappedCandidateCommand, plan!.wrappedCommitCommand]) {
+    for (const [phase, wrapped] of [['candidate', plan!.wrappedCandidateCommand], ['commit', plan!.wrappedCommitCommand]] as const) {
       const analysis = await analyzer.analyze(wrapped);
       expect(analysis.hasError).toBe(false);
-      expect(analysis.hasExpansion).toBe(false);
+      expect(analysis.hasExpansion).toBe(true);
       expect(analysis.hasPipeline).toBe(false);
       expect(analysis.hasRedirection).toBe(false);
-      expect(nativePtySuEligible({ id: 'op', kind: 'command', command: wrapped, privilege: 'root', scope }, analysis)).toBe(true);
+      const op = { id: 'op', kind: 'command' as const, command: wrapped, privilege: 'root' as const, scope };
+      expect(nativePtySuEligible(op, analysis)).toBe(false);
+      expect(nativePtySuEligible({ ...op, publishRecipe: { phase, input } }, analysis)).toBe(true);
+      const changed = `${wrapped.slice(0, -1)}\nid'`;
+      expect(nativePtySuEligible({ ...op, command: changed, publishRecipe: { phase, input } }, await analyzer.analyze(changed))).toBe(false);
+      expect(nativePtySuEligible({ ...op, publishRecipe: { phase, input: { ...input, contentSha256: 'b'.repeat(64), mode: '600', targetPath: '/etc/other.conf' } } }, analysis)).toBe(false);
     }
   });
 
   it('escapes single quotes in paths and still qualifies for the su route', async () => {
-    const plan = buildPublishPlan({ ...input, targetPath: "/opt/it's/demo.conf" });
+    const quoted = { ...input, targetPath: "/opt/it's/demo.conf" };
+    const plan = buildPublishPlan(quoted);
     expect(plan).toBeDefined();
     const analyzer = new BashAnalyzer();
-    for (const wrapped of [plan!.wrappedCandidateCommand, plan!.wrappedCommitCommand]) {
+    for (const [phase, wrapped] of [['candidate', plan!.wrappedCandidateCommand], ['commit', plan!.wrappedCommitCommand]] as const) {
       const analysis = await analyzer.analyze(wrapped);
-      expect(nativePtySuEligible({ id: 'op', kind: 'command', command: wrapped, privilege: 'root', scope }, analysis)).toBe(true);
+      expect(nativePtySuEligible({ id: 'op', kind: 'command', command: wrapped, privilege: 'root', scope,
+        publishRecipe: { phase, input: quoted } }, analysis)).toBe(true);
     }
   });
 

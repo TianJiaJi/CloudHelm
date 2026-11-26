@@ -63,7 +63,8 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
       const stagingPath = `/tmp/.cloudhelm-publish-${nonce}.staging`;
       const mode = params.mode ?? '644';
       const owner = params.owner ?? 'root:root';
-      const plan = buildPublishPlan({ targetPath, contentSha256, contentBytes, mode, owner, stagingPath, nonce });
+      const recipeInput = { targetPath, contentSha256, contentBytes, mode, owner, stagingPath, nonce };
+      const plan = buildPublishPlan(recipeInput);
       if (!plan) return blockedOperationFeedback(_id, 'invalid-publish-target',
         '目标必须是规范化的绝对 POSIX 路径（非 /、无结尾斜杠、无 .. 或控制字符），owner 形如 user:group，mode 为三位八进制。未执行任何操作。');
       // The publish channel only ever dispatches the su wrap, so the route
@@ -99,12 +100,13 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
         return note(staging, '暂存未完成：未尝试特权发布，目标未被修改。暂存失败需要核验时按原操作记录处理，不要重放。');
       // Every privileged step is the backend-built su wrap on the
       // credential-bound native PTY route, each reviewed on its own.
-      const rootCommand = (command: string, operationId: string) => ({ id: operationId, kind: 'command' as const, command,
-        privilege: 'root' as const, delegationId: randomUUID(), toolCallId: _id,
+      const rootCommand = (phase: 'candidate' | 'commit', operationId: string) => ({ id: operationId, kind: 'command' as const,
+        command: phase === 'candidate' ? plan.wrappedCandidateCommand : plan.wrappedCommitCommand,
+        publishRecipe: { phase, input: recipeInput }, privilege: 'root' as const, delegationId: randomUUID(), toolCallId: _id,
         ...(params.adjudications ? { adjudications: params.adjudications } : {}),
         scope: { ...scope, runAs: 'root' } });
       if (!current()) return invalidated(`路线确认已失效：暂存 ${stagingPath} 已完成，未派发候选或提交操作。不要重放。`);
-      const candidate = await deps.runOperation(gate, rootCommand(plan.wrappedCandidateCommand, candidateOperationId), signal, host.label);
+      const candidate = await deps.runOperation(gate, rootCommand('candidate', candidateOperationId), signal, host.label);
       const candidateResult = candidate.result;
       if (!candidateResult) return note(candidate, `候选阶段未进入执行；暂存文件 ${stagingPath} 保留，目标未被修改。不要重放。`);
       const phase = candidateExitPhase(candidateResult.exitCode);
@@ -118,7 +120,7 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
       if (observedCandidateHash !== contentSha256) return { ...candidate, isError: true, content: [{ type: 'text' as const,
         text: `${candidate.content.map((part) => part.text).join('\n')}\n候选哈希未通过独立核对（观测 ${observedCandidateHash ?? '无有效哈希行'}，审核 ${contentSha256}）：不发送提交操作。候选 ${plan.candidatePath} 与暂存 ${stagingPath} 保留供人工核验，目标未被修改。不要重放本次发布。` }] };
       if (!current()) return invalidated(`路线确认已失效：未派发提交操作。请只读核验暂存 ${stagingPath} 和候选 ${plan.candidatePath}，不要重放。`);
-      const commit = await deps.runOperation(gate, rootCommand(plan.wrappedCommitCommand, randomUUID()), signal, host.label);
+      const commit = await deps.runOperation(gate, rootCommand('commit', randomUUID()), signal, host.label);
       const commitResult = commit.result;
       if (!commitResult) return note(commit, `提交操作未进入执行；候选 ${plan.candidatePath} 与暂存 ${stagingPath} 保留，目标未被修改。不要重放。`);
       const commitPhase = commitExitPhase(commitResult.exitCode);

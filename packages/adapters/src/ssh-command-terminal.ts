@@ -95,7 +95,7 @@ export class SshCommandTerminal implements RawTerminal {
       // sudoAuthorization is terminal-manager's attestation of privilege=root: only
       // the backend-built su wrap carries it, so an agent-supplied su never passes.
       const su = !sudo && options.sudoAuthorization === true
-        && nativePtySuEligible({ id: '', kind: 'command', command, privilege: 'root', scope }, analysis);
+        && nativePtySuEligible({ id: '', kind: 'command', command, privilege: 'root', scope, publishRecipe: options.publishRecipe }, analysis);
       if (!sudo && !su) throw new CommandNotStartedError('Native PTY review no longer matches command; nothing sent');
       await this.executeNativePty(sudo ? 'sudo' : 'su', command, cwd, current, analysis, options.claimStart);
       return;

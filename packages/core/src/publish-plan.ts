@@ -4,20 +4,18 @@ import path from 'node:path';
  * scripts. The reviewed content never travels through command text: a
  * separately reviewed write-file operation stages the exact bytes under the
  * ordinary login identity. The candidate script then re-verifies everything it
- * relies on at execution time — assertion-device availability, target
- * absence, staging shape, every parent component (real directory, no symlink,
+ * relies on at execution time — target absence, staging shape, every
+ * parent component (real directory, no symlink,
  * root-owned, not group/world-writable) — creates a private exclusive
  * candidate inside the trusted target parent, keeps it root-owned mode 600
  * until commit, and emits the candidate's hash for the backend gate. Only
  * after that gate passes does the commit script re-verify the candidate
- * exclusively, emit its hash at the commit boundary, link it atomically with
- * ln -T (never inside an existing directory), apply the reviewed metadata,
- * verify and emit the committed file's hash again, and remove the candidate.
- * Every match-based guard asserts its match through a guaranteed-failing
- * -fprint /dev/full write, so a non-matching predicate can never pass
- * vacuously. Both scripts stay literal-only — no pipes, redirections,
- * expansions or variables — so the credential-bound native PTY su route
- * accepts the backend wrap. */
+ * exclusively, compare its hash with the reviewed digest before linking,
+ * link atomically with ln -T, apply reviewed metadata, verify the result and
+ * remove the candidate. Match guards require both successful execution and
+ * an exact sentinel value; failure and no-match both refuse. Only fixed,
+ * backend-authored shell substitutions are used. The file bytes are never
+ * interpolated into a command. */
 export interface PublishPlanInput {
   /** Canonical absolute POSIX target; never '/', no trailing slash, no '..'. */
   targetPath: string;
@@ -33,6 +31,18 @@ export interface PublishPlanInput {
   stagingPath: string;
   /** Random per-publish token naming the staging and candidate files. */
   nonce: string;
+}
+
+/** Backend-only recipe descriptor; never accepted as a model tool parameter. */
+export interface PublishRecipe {
+  phase: 'candidate' | 'commit';
+  input: PublishPlanInput;
+}
+
+export function matchesPublishRecipe(command: string, recipe: PublishRecipe): boolean {
+  if (recipe.phase !== 'candidate' && recipe.phase !== 'commit') return false;
+  const plan = buildPublishPlan(recipe.input);
+  return !!plan && command === (recipe.phase === 'candidate' ? plan.wrappedCandidateCommand : plan.wrappedCommitCommand);
 }
 
 export interface PublishPlan {
@@ -54,7 +64,7 @@ export type CommitPhase = 'succeeded' | 'commit-failed' | 'committed-unverified'
 
 function isCanonicalAbsolutePath(value: string): boolean {
   return typeof value === 'string' && path.posix.isAbsolute(value) && value === path.posix.normalize(value)
-    && !value.endsWith('/') && value.length <= 4096 && !/[\u0000-\u001f\u007f]/u.test(value);
+    && !value.endsWith('/') && value.length <= 4096 && !/[\\\u0000-\u001f\u007f]/u.test(value);
 }
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -119,6 +129,13 @@ function cleanupClause(candidate: string): string {
   return `unlink ${quote(candidate)} && printf 'cloudhelm-publish: cleanup ok\\n' || printf 'cloudhelm-publish: cleanup failed\\n'`;
 }
 
+/** A successful find with no predicate match produces no sentinel. A failed
+ * find is refused even when it already emitted a match before reporting an error. */
+function matchGuard(target: string, predicates: string, refused: number): string[] {
+  return [`match=$(find ${quote(target)} -maxdepth 0 ${predicates} -printf 'match') || exit ${refused}`,
+    `test "$match" = match || exit ${refused}`];
+}
+
 export function buildPublishPlan(input: PublishPlanInput): PublishPlan | undefined {
   if (!isCanonicalAbsolutePath(input.targetPath) || input.targetPath === '/') return undefined;
   if (!isCanonicalAbsolutePath(input.stagingPath)) return undefined;
@@ -137,44 +154,44 @@ export function buildPublishPlan(input: PublishPlanInput): PublishPlan | undefin
     components.unshift(current);
     if (current === '/') break;
   }
-  // -fprint /dev/full turns a matching find into a guaranteed ENOSPC write
-  // failure (find exits 1), so `find ... -fprint /dev/full && exit N` refuses
-  // exactly when nothing matched. A missing /dev/full would make every such
-  // guard pass vacuously, so its presence is asserted up front.
+  const trustedParents = (refused: number) => components.flatMap((component) =>
+    matchGuard(component, '-type d -user root ! -perm -020 ! -perm -002', refused));
   const candidateLines: string[] = [
-    `test -c /dev/full || exit 12`,
+    ...trustedParents(12),
     `test ! -e ${quote(input.targetPath)} || exit 10`,
     `test ! -L ${quote(input.targetPath)} || exit 10`,
     `test ! -L ${quote(input.stagingPath)} || exit 11`,
     `test -f ${quote(input.stagingPath)} || exit 11`,
-    `find ${quote(input.stagingPath)} -maxdepth 0 -type f -size ${input.contentBytes}c -fprint /dev/full && exit 11`,
+    ...matchGuard(input.stagingPath, `-type f -size ${input.contentBytes}c`, 11),
+    `umask 077 || exit 13`,
   ];
-  for (const component of components) {
-    candidateLines.push(`test -d ${quote(component)} || exit 12`);
-    candidateLines.push(`find ${quote(component)} -maxdepth 0 -type d -user root ! -perm -020 ! -perm -002 -fprint /dev/full && exit 12`);
-  }
   // Exit 13 leaves the candidate untouched: an exclusive-create failure cannot
   // be distinguished from a pre-existing foreign file, so removal never runs.
   // The candidate stays root:root 600 — exclusive even against the reviewed
   // final metadata — until the commit script links it.
   candidateLines.push(
-    `dd if=${quote(input.stagingPath)} of=${quote(candidatePath)} conv=excl || exit 13`,
+    `dd if=${quote(input.stagingPath)} of=${quote(candidatePath)} iflag=nofollow,nonblock,count_bytes count=${input.contentBytes + 1} conv=excl || exit 13`,
     `chmod ${quote('600')} ${quote(candidatePath)} || { ${cleanupClause(candidatePath)}; exit 14; }`,
-    `sha256sum ${quote(candidatePath)}`,
+    `sha256sum ${quote(candidatePath)} || { ${cleanupClause(candidatePath)}; exit 14; }`,
     `printf 'cloudhelm-publish: candidate ready\\n'`);
+  const expected = (filePath: string) => quote(`${input.contentSha256}  ${filePath}`);
   const commitLines: string[] = [
-    `test -c /dev/full || exit 21`,
+    ...trustedParents(21),
     `test ! -e ${quote(input.targetPath)} || exit 20`,
     `test ! -L ${quote(input.targetPath)} || exit 20`,
     `test -f ${quote(candidatePath)} || exit 21`,
-    `find ${quote(candidatePath)} -maxdepth 0 -type f -user root -perm 600 -fprint /dev/full && exit 21`,
-    `sha256sum ${quote(candidatePath)}`,
+    ...matchGuard(candidatePath, '-type f -user root -links 1 -perm 600', 21),
+    `boundary=$(sha256sum ${quote(candidatePath)}) || exit 21`,
+    `test "$boundary" = ${expected(candidatePath)} || exit 21`,
+    `printf '\\n%s\\n' "$boundary"`,
     `ln -T ${quote(candidatePath)} ${quote(input.targetPath)} || exit 20`,
     `printf 'cloudhelm-publish: committed\\n'`,
     `chown ${quote(input.owner)} ${quote(input.targetPath)} || exit 22`,
     `chmod ${quote(input.mode)} ${quote(input.targetPath)} || exit 22`,
-    `find ${quote(input.targetPath)} -maxdepth 0 -type f -user ${quote(user!)} -group ${quote(group!)} -perm ${input.mode} -fprint /dev/full && exit 22`,
-    `sha256sum ${quote(input.targetPath)}`,
+    ...matchGuard(input.targetPath, `-type f -user ${quote(user!)} -group ${quote(group!)} -perm ${input.mode}`, 22),
+    `readback=$(sha256sum ${quote(input.targetPath)}) || exit 22`,
+    `test "$readback" = ${expected(input.targetPath)} || exit 22`,
+    `printf '%s\\n' "$readback"`,
     cleanupClause(candidatePath),
     `printf 'cloudhelm-publish: readback verified\\n'`];
   const plan: PublishPlan = { candidateScript: candidateLines.join('\n'), commitScript: commitLines.join('\n'),
