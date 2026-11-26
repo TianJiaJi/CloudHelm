@@ -23,8 +23,9 @@
 | G2 核验、写锁及一次确认恢复 | 全部子批交付，全量串行与构建通过 | `f9fdd4a` 统一恢复用例的三种具名处置（拒绝/仅解除/接受并继续，恢复决策持久化）；`781b545` 显式逻辑上下文契约（默认 cwd/环境配置随任务显式下发）；`dbab5ca` 业务失联的记录与重建分支（断线归约、recordConnectionLoss、已交接未知不重放）；`2d8b0f2` 收敛长作业观察与精确停止（OBSERVATION_LIMITS 具名常量、onObservationTimeout 钩子、expireObservation unknown 结算、迟到退出仍记账）；345 个测试文件通过、4 环境跳过；3135 项通过、6 环境跳过、0 失败；类型/四项 lint/生产构建通过；补齐批次外 server-preparation 假 runner 的 recordConnectionLoss 桩 | 真实主机/付费模型授权的验收仍按计划留待 G3 |
 | G3 隔离真机对照 | 隔离真机验收完成 | [恢复交互](G3_REAL_MACHINE_REPORT.md)、[写操作失联与新旧受阻对照](G3_REAL_MACHINE_SUPPLEMENT_REPORT.md)、[提权路线](G3_PRIVILEGE_ROUTE_REPORT.md)、[正向部署与发布断线](G3_PUBLISH_ACCEPTANCE_REPORT.md)：`e484c25` 在隔离 VM 完成受控 `su` 部署，健康端点 HTTP 200；发布认证窗口断连后结果保持 unknown，先核验对账、再新提案，未自动重发 | 发布守卫异常拒绝与提交前哈希强制检查仍待加固；认证窗口断连不代表已验证提交中途失联；不外推生产准入或模型请求数改善 |
 | G4 受控切换 | 验收完成 | [G4 切换验收报告](G4_CUTOVER_ACCEPTANCE_REPORT.md)：G4-01~06 全过——历史兼容（v11/v16 真实 fixtures 升级、迁移中断回滚、Pi 0.99.1 会话恢复）、审批切换与单一派发契约、崩溃边界八故障点、恢复停用演练与手册；隔离 VM 真机 4 场景（crash-approval r4、crash-dispatched r1、crash-auth r2、lock-bypass r7 全绿）；Pi 1.5.0→1.6.0 升级验证；全量门禁 3230 项通过、构建通过 | 发布守卫加固（G3 遗留）仍为后续；不代表生产发布批准；G5/G6 未开始 |
-| G5 工具及人工底座收敛 | 未开始 | 无本轮交付证据 | 五域、有界 Schema、人工回归与审计盲区 |
-| G6 Skills/MCP/多主机/子代理 | 未开始 | 既有草稿/资源不计作完成 | 各自授权、披露、隔离与恢复验收 |
+| G4.5 基础 Agent 离线评估 | 下一任务，待开发 | [开发与验收任务书](G4_5_AGENT_BASELINE_PLAN.md) | 独立模拟执行装配、原始任务回归、瓶颈报告与修复优先级 |
+| G5 工具及人工底座收敛 | 后移，待 G4.5 评估结论确认 | 无本轮交付证据 | 五域、有界 Schema、人工回归与审计盲区 |
+| G6 Skills/MCP/多主机/子代理 | 随 G5 后移 | 既有草稿/资源不计作完成 | 各自授权、披露、隔离与恢复验收 |
 
 ## G1 退出前还要检查
 
