@@ -75,6 +75,7 @@ export class PrivilegedRuntime implements OperationExecutor {
   forTask(taskId: string): PrivilegedTaskAccess {
     return {
       selectElevation: (host, operation, signal) => this.selectElevation(taskId, host, operation, signal),
+      elevationConnectionGeneration: (hostId) => this.deps.ssh.connectionGeneration(hostId),
       request: (host, command, cwd, reason, goal, gate, signal, intent, method) => this.request(taskId, host, command, cwd, reason, goal, gate, signal, intent, method),
       prepare: async (operation) => { if (operation.scope.taskId !== taskId) throw new Error('Context outside task'); return this.prepare(operation); },
       sudoContexts: () => [...this.entries.values()].flatMap((entry) => {
@@ -118,7 +119,7 @@ export class PrivilegedRuntime implements OperationExecutor {
     try {
       const choice = await this.deps.input({ taskId, hostId: host.id, operationId: operation.operationId, kind: 'confirmation',
         title: '确认本次操作的提权方式', choices: ['使用 sudo', '通过 su 切换 root'],
-        explanation: `主机：${host.label}\n目录：${operation.cwd}\n待审核操作：${operation.command.slice(0, 400)}\n只选择执行路线，不批准执行。su 通常需要 root 密码；密码只在后续私有认证窗口输入。` }, controller.signal);
+        explanation: `主机：${host.label}\n目录：${operation.cwd}\n待审核操作：${operation.command.slice(0, 400)}\n只选择执行路线，不批准执行。选择 su 后，本轮在同一主机及控制状态下会记住路线；每项仍独立审核，密码只在对应的私有认证窗口输入，不会记住。停止本轮可清除路线。` }, controller.signal);
       controller.signal.throwIfAborted();
       if (generation !== this.deps.ssh.connectionGeneration(host.id)) throw new Error('SSH connection changed during route confirmation');
       return choice === '使用 sudo' ? 'sudo' : choice === '通过 su 切换 root' ? 'su' : null;

@@ -85,9 +85,14 @@ export class WorkerServer {
         for (const runner of this.tasks.values()) runner.recordRemoteResult(result);
       },
       state: (terminalId, state) => {
-        if (state !== 'agent') { this.interactions?.cancelForTerminal(terminalId); this.commands?.clearTerminal(terminalId); }
+        const taskId = this.terminal.taskOf(terminalId);
+        if (state !== 'agent') {
+          this.interactions?.cancelForTerminal(terminalId);
+          this.commands?.clearTerminal(terminalId);
+          if (taskId) this.tasks.get(taskId)?.invalidateElevation();
+        }
         this.post({ event: { type: 'terminal-state', terminalId,
-          hostId: this.terminal.hostOf(terminalId) ?? '', taskId: this.terminal.taskOf(terminalId), state } });
+          hostId: this.terminal.hostOf(terminalId) ?? '', taskId, state } });
       }
     });
     this.interactions = new InteractionCoordinator(this.terminal, {

@@ -7,6 +7,7 @@ import { decideTaskCompletion } from './task-completion.js';
 import { VerificationRoundTracker } from './verification-round.js';
 import { randomUUID } from 'node:crypto';
 import type { PrivilegedTaskAccess } from './privileged-access.js';
+import { ElevationRouteMemory } from './elevation-route-memory.js';
 import { ConversationTerminalPool, type TerminalManager } from '@cloudhelm/application';
 import { BashAnalyzer, createConversationSession } from '@cloudhelm/adapters';
 import { needsTaskReviewer, resolveTaskReviewer } from './task-review-client.js';
@@ -34,6 +35,7 @@ import { LogicalContextTracker, createSetDefaultCwdTool } from './logical-contex
 import { classifyConnectionLoss, connectionLossText } from './connection-loss.js';
 
 export class TaskRunner {
+  private readonly elevationRoutes = new ElevationRouteMemory();
   private profile: RuntimeProfile;
   private readonly journal: WorkJournal;
   private readonly verification: VerificationRoundTracker;
@@ -173,6 +175,7 @@ export class TaskRunner {
 
   private async initializeSession(thinkingLevel?: import('@cloudhelm/core').ThinkingLevel): Promise<void> {
     const gate = this.execution.createGate();
+    const selectElevation = this.privileged?.selectElevation;
     const remoteTools = createRemoteTools({ hosts: this.hosts, localFiles: this.localFiles,
       taskId: this.task.id, controlledFiles: this.executor.supportsFileTransactions, fileBinding: () => this.requestGeneration(), fileOperations: () => this.operationViews(),
       refused: (tool, code) => this.diagnostic({ event: 'tool.refused', tool, errorCode: code }),
@@ -185,7 +188,9 @@ export class TaskRunner {
         }
         return this.ensureTerminal(id);
       },
-      selectElevation: this.privileged?.selectElevation,
+      selectElevation: selectElevation && ((host, operation, signal) => this.elevationRoutes.choose(host.id,
+        () => this.elevationBinding(host), () => selectElevation(host, operation, signal), signal)),
+      elevationBinding: (host) => this.elevationBinding(host),
       requestRoot: async (host, command, cwd, reason, signal, method) => {
         this.assertRemoteActive();
         if (!this.privileged) throw new Error('Root sessions unavailable');
@@ -194,7 +199,12 @@ export class TaskRunner {
       }, scope: (host, id, cwd) => this.scope(host, id, cwd),
       readRemoteFile: createAuditedRemoteReader(this.task.id, this.hosts, this.readRemoteFile,
         this.signals, () => this.assertRemoteActive(), this.execution.operationRecords),
-      runOperation: (gate, operation, signal, label, onFileInspection) => this.execution.runOperation(gate, operation, signal, label, false, onFileInspection) }, gate);
+      runOperation: async (gate, operation, signal, label, onFileInspection) => {
+        const feedback = await this.execution.runOperation(gate, operation, signal, label, false, onFileInspection);
+        if (operation.kind === 'command' && operation.privilege === 'root' && (feedback.result?.privilege?.method === 'su'
+          || feedback.result?.status === 'unknown' || feedback.result?.status === 'handed-over')) this.invalidateElevation();
+        return feedback;
+      } }, gate);
     const currentSystemPrompt = createTaskPrompt(this.task, this.hosts, () => this.operationViews(), () => this.verificationOperations(), this.privileged, () => this.journal.hasReport(), () => this.intents.snapshot(), () => this.journal.submissionClosed(), this.environment);
     this.agent = await createConversationSession({
       thinkingLevel, profile: this.profile, storage: this.storage,
@@ -351,6 +361,7 @@ export class TaskRunner {
 
   /** Releases the task's terminals after the conversation has been deleted. */
   dispose(): void {
+    this.invalidateElevation();
     this.reviews.close();
     this.intents.disposeInputQueue();
     this.background.close();
@@ -556,6 +567,15 @@ export class TaskRunner {
     this.setStatus(completion.status, completion.summary, completion.resumeReason);
   }
 
+  invalidateElevation(): void { this.elevationRoutes.invalidate(); }
+
+  private elevationBinding(host: RuntimeHost): string | undefined {
+    const connection = this.privileged?.elevationConnectionGeneration?.(host.id);
+    if (connection === undefined) return undefined;
+    return JSON.stringify([this.elevationRoutes.revision, this.controlVersion, this.task.reviewRevision, this.profile.reviewer?.revision,
+      host.id, host.address, host.port, host.fingerprint, host.username, host.jumpHostId, host.policyRevision, connection]);
+  }
+
   private requestGeneration(): string { return JSON.stringify([this.controlVersion, this.task.reviewRevision, this.profile.reviewer?.revision, this.hosts.map((host) => [host.id, host.policyRevision, this.environment?.snapshot(host.id, host.username).connectionId])]); }
   private publishExecution(): void {
     const model = this.agent?.isStreaming || this.isRunning() ? 'running' : 'idle';
@@ -570,7 +590,7 @@ export class TaskRunner {
 
   private setStatus(status: TaskStatus, summary?: string, resumeReason?: ResumeReason): void {
     this.status = status;
-    if (!this.isRunning()) this.reviews.invalidate('canceled');
+    if (!this.isRunning()) { this.invalidateElevation(); this.reviews.invalidate('canceled'); }
     if (['paused', 'failed', 'human-control', 'recovering', 'answered'].includes(status))
       void this.intents.stopInputQueue().catch(() => this.blockRemote('待投递消息的终止状态保存失败。'));
     this.resumeReason = resumeReason;

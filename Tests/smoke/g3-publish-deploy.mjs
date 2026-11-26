@@ -192,8 +192,8 @@ try {
   const filesOk = TARGETS.every((file) => /regular file\|root:root\|644\|/u.test(summary.fileStats[file] ?? ''));
   const checks = {
     taskAnswered: summary.taskStatus === 'answered',
-    routeWindowsAllSu: routeRequests.length >= 2 && routeRequests.every((item) => item.answered === 'su-confirmation'),
-    suWindowsAllAnswered: suWindows.length >= 1 && suWindows.every((item) => item.answered === 'su-root-password'),
+    routeWindowsAllSu: routeRequests.length === 1 && routeRequests[0]?.answered === 'su-confirmation',
+    suWindowsAllAnswered: suWindows.length >= 4 && suWindows.every((item) => item.answered === 'su-root-password'),
     publishSuWrapCount: publishWraps.length,
     publishSuSucceededCount: publishSuSucceeded.length,
     publishSuAllSucceeded: publishSuSucceeded.length >= 4,

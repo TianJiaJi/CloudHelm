@@ -45,7 +45,7 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
   return {
     name: 'publish_remote_file',
     label: 'Publish one new root-owned remote file under review',
-    description: 'Publish one new non-secret UTF-8 file (max 1 MiB) to a trusted root-owned directory on an authorized host, create-only, never overwriting. An explicitly confirmed su route is requested first; cancel, sudo or a missing route stops everything before allocation. Flow: a reviewed create-only staging of the exact bytes under the ordinary login; a separately reviewed root candidate script match-asserts target absence, staging shape and every parent component, then creates a private exclusive root-owned mode-600 candidate in the target parent and emits its hash; after the backend hash gate passes, a second reviewed root commit script re-verifies the candidate exclusively, emits its hash at the boundary, links it atomically with ln -T, applies the metadata, re-emits the committed hash and removes the candidate; the backend independently checks both hashes. Existing targets, symlinks and untrusted parents are refused; refusals before commit leave the target untouched; committed-but-unverified or unknown results need manual verification, no replay. owner is user:group (default root:root), mode is three-digit octal (default 644). Content must not contain credentials. Scripts are backend-built su wraps answered via the private credential window; sudo is never used.',
+    description: 'Publish one new non-secret UTF-8 file (max 1 MiB) to a trusted root-owned directory on an authorized host, create-only, never overwriting. Requires a confirmed su route; cancellation or another route stops before allocation. Flow: a reviewed create-only staging of the exact bytes under the ordinary login; a separately reviewed root candidate script match-asserts target absence, staging shape and every parent component, then creates a private exclusive root-owned mode-600 candidate in the target parent and emits its hash; after the backend hash gate passes, a second reviewed root commit script re-verifies the candidate exclusively, emits its hash at the boundary, links it atomically with ln -T, applies the metadata, re-emits the committed hash and removes the candidate; the backend independently checks both hashes. Existing targets, symlinks and untrusted parents are refused; refusals before commit leave the target untouched; committed-but-unverified or unknown results need manual verification, no replay. owner is user:group (default root:root), mode is three-digit octal (default 644). Content must not contain credentials. Scripts are backend-built su wraps answered via the private credential window; sudo is never used.',
     parameters, replay: 'never',
     execute: async (_id, params, signal) => {
       const host = deps.hosts.find((entry) => entry.id === params.hostId);
@@ -73,8 +73,11 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
       if (!deps.selectElevation) return blockedOperationFeedback(_id, 'route-confirmation-unavailable',
         '无法请求特权路线确认：发布只经显式确认的 su 路线执行。未分配终端，未执行任何操作。');
       let route: ElevationRouteChoice;
+      const binding = deps.elevationBinding?.(host);
+      const routeCurrent = () => !signal?.aborted && deps.elevationBinding?.(host) === binding;
       try {
         route = await deps.selectElevation(host, { operationId: candidateOperationId, command: plan.wrappedCandidateCommand, cwd: '/' }, signal);
+        if (!routeCurrent()) throw new Error('Elevation route scope changed');
       } catch {
         return blockedOperationFeedback(_id, 'elevation-selection-invalidated',
           '路线确认被中断或其作用域已变化：未分配终端，未执行任何操作。需要发布时请重新提案，不要自动重试。');
@@ -84,10 +87,14 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
       if (route !== 'su') return blockedOperationFeedback(_id, 'route-unsupported',
         '发布通道仅接受显式确认的 su 路线；本次确认的路线不被发布接受。未分配终端，未执行任何操作。');
       const terminalId = await deps.ensureTerminal(host.id);
+      const scope = deps.scope(host, terminalId, '/');
+      const current = () => routeCurrent() && deps.scope(host, terminalId, '/').terminalGeneration === scope.terminalGeneration;
+      const invalidated = (message: string) => blockedOperationFeedback(_id, 'elevation-selection-invalidated', message);
+      if (!current()) return invalidated('路线确认已失效：未暂存，未派发发布操作。需要发布时请重新提案。');
       const staging = await deps.runOperation(gate, { id: randomUUID(), kind: 'write-file', path: stagingPath, content,
         createOnly: true, delegationId: randomUUID(), toolCallId: _id,
         ...(params.adjudications ? { adjudications: params.adjudications } : {}),
-        scope: deps.scope(host, terminalId, '/') }, signal, host.label);
+        scope }, signal, host.label);
       if (staging.isError || staging.result?.status !== 'succeeded' || staging.result.exitCode !== 0)
         return note(staging, '暂存未完成：未尝试特权发布，目标未被修改。暂存失败需要核验时按原操作记录处理，不要重放。');
       // Every privileged step is the backend-built su wrap on the
@@ -95,7 +102,8 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
       const rootCommand = (command: string, operationId: string) => ({ id: operationId, kind: 'command' as const, command,
         privilege: 'root' as const, delegationId: randomUUID(), toolCallId: _id,
         ...(params.adjudications ? { adjudications: params.adjudications } : {}),
-        scope: { ...deps.scope(host, terminalId, '/'), runAs: 'root' } });
+        scope: { ...scope, runAs: 'root' } });
+      if (!current()) return invalidated(`路线确认已失效：暂存 ${stagingPath} 已完成，未派发候选或提交操作。不要重放。`);
       const candidate = await deps.runOperation(gate, rootCommand(plan.wrappedCandidateCommand, candidateOperationId), signal, host.label);
       const candidateResult = candidate.result;
       if (!candidateResult) return note(candidate, `候选阶段未进入执行；暂存文件 ${stagingPath} 保留，目标未被修改。不要重放。`);
@@ -109,6 +117,7 @@ export function createPublishFileTool(deps: RemoteToolDependencies, gate: Safety
       const observedCandidateHash = parsePublishHash(candidateResult.stdoutTail ?? '', plan.candidatePath);
       if (observedCandidateHash !== contentSha256) return { ...candidate, isError: true, content: [{ type: 'text' as const,
         text: `${candidate.content.map((part) => part.text).join('\n')}\n候选哈希未通过独立核对（观测 ${observedCandidateHash ?? '无有效哈希行'}，审核 ${contentSha256}）：不发送提交操作。候选 ${plan.candidatePath} 与暂存 ${stagingPath} 保留供人工核验，目标未被修改。不要重放本次发布。` }] };
+      if (!current()) return invalidated(`路线确认已失效：未派发提交操作。请只读核验暂存 ${stagingPath} 和候选 ${plan.candidatePath}，不要重放。`);
       const commit = await deps.runOperation(gate, rootCommand(plan.wrappedCommitCommand, randomUUID()), signal, host.label);
       const commitResult = commit.result;
       if (!commitResult) return note(commit, `提交操作未进入执行；候选 ${plan.candidatePath} 与暂存 ${stagingPath} 保留，目标未被修改。不要重放。`);

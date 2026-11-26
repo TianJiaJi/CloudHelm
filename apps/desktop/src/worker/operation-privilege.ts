@@ -33,7 +33,7 @@ export class OperationPrivilege {
     signal?.throwIfAborted();
     const scope = this.deps.scope(host, operation.scope.terminalId, operation.scope.cwd);
     const key = this.lease(scope);
-    if (this.alternatives.get(key) === 'su') return this.dispatchSu(gate, host, operation, analysis, key, signal);
+    if (!this.deps.selectElevation && this.alternatives.get(key) === 'su') return this.dispatchSu(gate, host, operation, analysis, key, signal);
     let uid = this.identities.get(key);
     if (uid === undefined) {
       const identity = await this.deps.runOperation(gate, { id: randomUUID(), kind: 'command', command: 'id -u', probe: 'identity',
@@ -51,8 +51,10 @@ export class OperationPrivilege {
     if (uid !== 0 && this.deps.selectElevation) {
       let route: Awaited<ReturnType<NonNullable<RemoteToolDependencies['selectElevation']>>>;
       try {
+        const binding = this.deps.elevationBinding?.(host);
         route = await this.deps.selectElevation(host, { operationId: operation.id, command: operation.command, cwd: scope.cwd }, signal);
         this.assertLease(host, operation.scope.terminalId, key, signal);
+        if (binding !== this.deps.elevationBinding?.(host)) throw new Error('Elevation route scope changed');
       } catch {
         return denied('elevation-selection-invalidated', 'Elevation choice was interrupted or its scope changed. No privileged command dispatched.');
       }

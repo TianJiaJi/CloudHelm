@@ -11,6 +11,7 @@ export interface ElevationChoice {
 
 export interface PrivilegedTaskAccess {
   selectElevation?(host: RuntimeHost, operation: ElevationChoice, signal?: AbortSignal): Promise<ElevationRoute | null>;
+  elevationConnectionGeneration?(hostId: string): number;
   request(host: RuntimeHost, command: string, cwd: string, reason: string, goal: string,
     gate: SafetyGate, signal?: AbortSignal, intent?: OperationScope['intent'], method?: PrivilegeMethod): Promise<
       { sessionId: string; method: 'ssh' | 'su'; runAs: 'root' }

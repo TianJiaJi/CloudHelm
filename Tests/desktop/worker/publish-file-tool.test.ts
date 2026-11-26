@@ -5,6 +5,8 @@ import type { SafetyGate } from '@cloudhelm/application';
 import { buildPublishPlan, type OperationResult, type ProposedOperation } from '@cloudhelm/core';
 import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
 import { createPublishFileTool } from '../../../apps/desktop/src/worker/publish-file-tool.js';
+import { ElevationRouteMemory } from '../../../apps/desktop/src/worker/elevation-route-memory.js';
+import { OperationPrivilege } from '../../../apps/desktop/src/worker/operation-privilege.js';
 import { operationToolResult } from '../../../apps/desktop/src/worker/operation-feedback.js';
 import type { RemoteToolDependencies } from '../../../apps/desktop/src/worker/remote-tool-dependencies.js';
 
@@ -56,7 +58,7 @@ function fixture(candidate?: PhaseOverride, commit?: PhaseOverride, staging?: Pa
     ...(selectElevation ? { selectElevation } : {}) } as unknown as RemoteToolDependencies;
   const tool = createPublishFileTool(deps, gate);
   const params = { hostId: 'host', path: targetPath, content };
-  return { host, ensureTerminal, runOperation, selectElevation,
+  return { host, deps, gate, ensureTerminal, runOperation, selectElevation,
     run: (overrides: Partial<typeof params> = {}) => tool.execute('call', { ...params, ...overrides }, undefined) };
 }
 
@@ -67,6 +69,44 @@ function rebuildPlan(stagingPath: string) {
 }
 
 describe('publish_remote_file tool', () => {
+  it('shares a confirmed route with the command tool, but submits distinct operations to the same gate', async () => {
+    const f = fixture();
+    const routes = new ElevationRouteMemory();
+    f.deps.elevationBinding = () => `current-${routes.revision}`;
+    f.deps.selectElevation = (host, operation, signal) => routes.choose(host.id, () => f.deps.elevationBinding!(host),
+      () => f.selectElevation!(host, operation, signal), signal);
+    f.runOperation.mockImplementationOnce(async (_gate, operation) =>
+      operationToolResult({ operationId: operation.id, status: 'succeeded', exitCode: 0, stdoutTail: '1000\n' }, f.host.label, true));
+    const command = await new OperationPrivilege(f.deps).run(f.gate, f.host, { id: 'root-read', kind: 'command',
+      command: 'stat /root/demo', scope: f.deps.scope(f.host, 'ordinary', '/') });
+    expect(command.isError).toBe(false);
+    expect((await f.run()).isError).toBe(false);
+    expect(f.selectElevation).toHaveBeenCalledOnce();
+    const operations = f.runOperation.mock.calls.map(([gate, operation]) => {
+      expect(gate).toBe(f.gate);
+      return operation;
+    });
+    expect(operations.map((op) => op.kind)).toEqual(['command', 'command', 'write-file', 'command', 'command']);
+    expect(operations.slice(1).filter((op) => op.kind === 'command').every((op) => op.command.startsWith('su '))).toBe(true);
+    expect(new Set(operations.map((op) => op.id)).size).toBe(5);
+  });
+
+  it('does not stage when opening the terminal invalidates the confirmed route', async () => {
+    const f = fixture();
+    let binding = 'original';
+    f.deps.elevationBinding = () => binding;
+    f.ensureTerminal.mockImplementationOnce(async () => { binding = 'changed'; return 'ordinary'; });
+    expect((await f.run()).details).toMatchObject({ code: 'elevation-selection-invalidated' });
+    expect(f.runOperation).not.toHaveBeenCalled();
+  });
+
+  it('does not issue a commit under a new binding after candidate verification', async () => {
+    let binding = 'original';
+    const f = fixture(() => { binding = 'changed'; return {}; });
+    f.deps.elevationBinding = () => binding;
+    expect((await f.run()).details).toMatchObject({ code: 'elevation-selection-invalidated' });
+    expect(f.runOperation).toHaveBeenCalledTimes(2);
+  });
   it('confirms the su route before staging and binds it to the candidate operation', async () => {
     const f = fixture();
     const reply = await f.run();
