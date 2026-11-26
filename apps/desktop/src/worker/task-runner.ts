@@ -408,6 +408,7 @@ export class TaskRunner {
     const host = this.hosts.find((candidate) => candidate.id === hostId);
     if (!host) return;
     this.reviews.invalidate();
+    this.invalidateElevation();
     this.signals.clearCredentials?.();
     host.defaultMode = mode;
     host.protectedReadPaths = [...protectedReadPaths];
@@ -421,6 +422,7 @@ export class TaskRunner {
   updateConversationReviewMode(hostId: string, mode: ReviewMode, revision: number): void {
     if (!this.task.hostIds.includes(hostId)) throw new Error('Host is outside this conversation');
     this.reviews.invalidate();
+    this.invalidateElevation();
     this.task.reviewModesByHost = { ...this.task.reviewModesByHost, [hostId]: mode };
     this.task.reviewRevision = revision;
   }
@@ -490,6 +492,7 @@ export class TaskRunner {
     reviewer = resolveTaskReviewer(this.profile, reviewer);
     if (!this.needsReviewProfile(reviewer)) return;
     this.reviews.invalidate();
+    this.invalidateElevation();
     this.profile = { ...this.profile, reviewer: { ...reviewer,
       revision: Math.max(reviewer.revision, (this.profile.reviewer?.revision ?? 0) + 1) } };
   }
@@ -506,6 +509,7 @@ export class TaskRunner {
   setModel(profile: RuntimeProfile): void {
     if (!this.agent) throw new Error('会话尚未就绪');
     this.reviews.invalidate();
+    this.invalidateElevation();
     void this.intents.stopInputQueue().catch(() => this.blockRemote('切换模型时队列取消未获确认。'));
     this.agent.select(profile);
     this.profile = { ...profile, reviewer: profile.reviewer ? {
@@ -577,12 +581,19 @@ export class TaskRunner {
   }
 
   private async withPublishPackage(host: RuntimeHost, plan: PublishPackageView, signal: AbortSignal,
-    run: () => ReturnType<RemoteToolDependencies['runOperation']>) {
-    const fail = (code: string, text: string) => blockedOperationFeedback(plan.id, code, text);
+    run: (signal: AbortSignal) => ReturnType<RemoteToolDependencies['runOperation']>) {
+    const report = (status: string, errorCode?: string) => this.diagnostic({
+      event: 'publish-package.status', hostId: host.id, sessionId: plan.id, status, errorCode
+    });
+    const fail = (code: string, text: string) => {
+      report('aborted', code);
+      return blockedOperationFeedback(plan.id, code, text);
+    };
     if (this.activePublishPackage) return fail('publish-package-busy', '当前任务已有发布工作包；未执行新的工作包。');
     const binding = this.elevationBinding(host);
     if (!binding) return fail('publish-package-unavailable', '工作包的主机绑定不可用。未执行。');
     this.activePublishPackage = plan;
+    report('frozen');
     try {
       let acknowledged: boolean;
       try { acknowledged = await this.privileged!.previewPublishPackage!(host, plan, signal); }
@@ -590,11 +601,25 @@ export class TaskRunner {
       if (signal.aborted || binding !== this.elevationBinding(host))
         return fail('publish-package-invalidated', '工作包的安全绑定已变化。未执行。');
       if (!acknowledged) return fail('publish-package-cancelled', '清单未确认，未提交审批或远端操作。');
-      return await run();
+      const current = () => this.activePublishPackage === plan && !signal.aborted && binding === this.elevationBinding(host);
+      const credentials = this.privileged?.openPublishCredentials?.(host, plan, signal, current);
+      const lifetime = credentials ? AbortSignal.any([signal, credentials.signal]) : signal;
+      report('running');
+      try {
+        const outcome = await run(lifetime);
+        report(outcome.isError ? 'aborted' : 'completed', outcome.isError ? lifetime.aborted ? 'package-revoked' : 'item-stopped' : undefined);
+        return outcome;
+      } finally { credentials?.close(); }
+    } catch (error) {
+      report('aborted', 'execution-interrupted');
+      throw error;
     } finally { if (this.activePublishPackage === plan) this.activePublishPackage = undefined; }
   }
 
-  invalidateElevation(): void { this.elevationRoutes.invalidate(); }
+  invalidateElevation(): void {
+    this.elevationRoutes.invalidate();
+    this.privileged?.revokePublishCredentials?.();
+  }
 
   private elevationBinding(host: RuntimeHost): string | undefined {
     const connection = this.privileged?.elevationConnectionGeneration?.(host.id);

@@ -43,7 +43,7 @@ export class DebugReplay {
   }
 
   diagnostic(event: DiagnosticEvent): void {
-    if (this.enabled && ['task.status', 'model.request', 'model.response', 'tool.start', 'tool.end', 'tool.refused', 'review.result', 'operation'].includes(event.event)) {
+    if (this.enabled && ['task.status', 'model.request', 'model.response', 'tool.start', 'tool.end', 'tool.refused', 'review.result', 'operation', 'publish-package.status', 'authentication.reused'].includes(event.event)) {
       this.write({ type: 'diagnostic', ...safeDiagnostic(event) });
     }
   }

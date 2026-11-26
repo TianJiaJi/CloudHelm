@@ -25,7 +25,7 @@ function fixture() {
     }
     return operationToolResult({ operationId: op.id, status: 'succeeded', exitCode: 0, stdoutTail }, host.label, false);
   });
-  const withPublishPackage = vi.fn<NonNullable<RemoteToolDependencies['withPublishPackage']>>(async (_host, _plan, _signal, run) => run());
+  const withPublishPackage = vi.fn<NonNullable<RemoteToolDependencies['withPublishPackage']>>(async (_host, _plan, signal, run) => run(signal));
   const ensureTerminal = vi.fn(async () => 'terminal');
   const deps = { hosts: [host], scope, selectElevation: async () => 'su', withPublishPackage, elevationBinding: () => state.binding,
     ensureTerminal, runOperation } as unknown as RemoteToolDependencies;
@@ -35,12 +35,12 @@ function fixture() {
 
 it('freezes both files and all IDs before review, retains one terminal, and uses the existing gate for six distinct operations', async () => {
   const f = fixture();
-  f.withPublishPackage.mockImplementationOnce(async (_host, plan, _signal, run) => {
+  f.withPublishPackage.mockImplementationOnce(async (_host, plan, signal, run) => {
     expect(f.runOperation).not.toHaveBeenCalled();
     expect(f.ensureTerminal).not.toHaveBeenCalled();
     expect(plan.files.map((file) => file.path)).toEqual(['/opt/one.txt', '/opt/two.txt']);
     expect(plan.files.every(Object.isFrozen)).toBe(true);
-    return run();
+    return run(signal);
   });
   expect((await f.run()).isError).toBe(false);
   expect(f.ensureTerminal).toHaveBeenCalledOnce();
@@ -52,7 +52,7 @@ it('sends nothing when preview was cancelled or the package loses its binding', 
   const f = fixture();
   f.withPublishPackage.mockResolvedValueOnce(blockedOperationFeedback('origin', 'publish-package-cancelled', 'cancelled'));
   expect((await f.run()).isError).toBe(true);
-  f.withPublishPackage.mockImplementationOnce(async (_host, _plan, _signal, run) => { f.state.binding = 'stale'; return run(); });
+  f.withPublishPackage.mockImplementationOnce(async (_host, _plan, signal, run) => { f.state.binding = 'stale'; return run(signal); });
   expect((await f.run()).details).toMatchObject({ code: 'publish-package-invalidated' });
   expect(f.runOperation).not.toHaveBeenCalled();
   expect(f.ensureTerminal).not.toHaveBeenCalled();

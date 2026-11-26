@@ -38,8 +38,8 @@ export function createPublishPackageTool(deps: RemoteToolDependencies, gate: Saf
       const signal = abort ?? new AbortController().signal;
       const binding = deps.elevationBinding(host);
       if (binding === undefined || signal.aborted) return fail('publish-package-unavailable', '工作包的主机绑定不可用。未执行。');
-      const current = () => !signal.aborted && deps.elevationBinding?.(host) === binding;
-      return deps.withPublishPackage(host, plan, signal, async () => {
+      return deps.withPublishPackage(host, plan, signal, async (lifetime) => {
+        const current = () => !lifetime.aborted && deps.elevationBinding?.(host) === binding;
         let terminal: string | undefined;
         let generation: number | undefined;
         const boundDeps: RemoteToolDependencies = { ...deps, ensureTerminal: async (hostId) => {
@@ -55,7 +55,7 @@ export function createPublishPackageTool(deps: RemoteToolDependencies, gate: Saf
         const completed: string[] = [];
         for (const file of files) {
           if (!current()) return fail('publish-package-invalidated', `工作包已停止，已核实发布 ${completed.length} 项。剩余项未发送；不要重放。`);
-          const outcome = await executePreparedPublish(boundDeps, gate, id, host, file, signal);
+          const outcome = await executePreparedPublish(boundDeps, gate, id, host, file, lifetime);
           if (outcome.isError || outcome.result?.status !== 'succeeded') return { ...outcome, isError: true, content: [...outcome.content,
             { type: 'text', text: `工作包已停止，已核实发布 ${completed.length} 项；后续项未派发，不会回滚或重发。` }] };
           completed.push(redactOutput(file.recipe.targetPath));

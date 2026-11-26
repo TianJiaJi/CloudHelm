@@ -8,6 +8,7 @@ import type { InputRequestView, PublishPackageView } from '@cloudhelm/contracts'
 import { runtimeSshCredentials } from '@cloudhelm/contracts/runtime';
 import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
 import type { PrivilegedTaskAccess } from './privileged-access.js';
+import type { PublishPackageCredentials } from './publish-package-credentials.js';
 import { FileOperationExecutor } from './file-operation-executor.js';
 import { SudoSessionCredentials } from './privileged-sudo-credentials.js';
 
@@ -60,6 +61,7 @@ interface Entry {
 }
 interface Dependencies {
   terminal: TerminalManager; ssh: SshTransport; ordinary: OperationExecutor;
+  publishCredentialPilot?: { fingerprint: string; credentials: PublishPackageCredentials };
   jump(host: RuntimeHost): RuntimeHost | undefined;
   input(request: Omit<InputRequestView, 'id' | 'expiresAt'>, signal: AbortSignal): Promise<string | null>;
 }
@@ -77,6 +79,13 @@ export class PrivilegedRuntime implements OperationExecutor {
       selectElevation: (host, operation, signal) => this.selectElevation(taskId, host, operation, signal),
       elevationConnectionGeneration: (hostId) => this.deps.ssh.connectionGeneration(hostId),
       previewPublishPackage: (host, plan, signal) => this.previewPublishPackage(taskId, host, plan, signal),
+      openPublishCredentials: (host, plan, signal, current) => {
+        const pilot = this.deps.publishCredentialPilot;
+        if (!pilot || host.fingerprint !== pilot.fingerprint) return undefined;
+        return pilot.credentials.open({ taskId, hostId: host.id, loginAs: host.username,
+          connectionGeneration: this.deps.ssh.connectionGeneration(host.id), current }, plan, signal);
+      },
+      revokePublishCredentials: () => this.deps.publishCredentialPilot?.credentials.revokeTask(taskId),
       request: (host, command, cwd, reason, goal, gate, signal, intent, method) => this.request(taskId, host, command, cwd, reason, goal, gate, signal, intent, method),
       prepare: async (operation) => { if (operation.scope.taskId !== taskId) throw new Error('Context outside task'); return this.prepare(operation); },
       sudoContexts: () => [...this.entries.values()].flatMap((entry) => {
@@ -323,6 +332,7 @@ export class PrivilegedRuntime implements OperationExecutor {
     entry.ssh?.close();
   }
   private closeTask(taskId: string): void {
+    this.deps.publishCredentialPilot?.credentials.revokeTask(taskId);
     this.requesting.get(taskId)?.abort();
     for (const entry of this.entries.values()) if (entry.taskId === taskId) this.close(entry.id);
     this.grants.closeTask(taskId);

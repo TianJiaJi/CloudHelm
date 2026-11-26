@@ -2,6 +2,7 @@ import { InteractionCoordinator, SudoCredentialCache, type InteractionSink, type
 import { BashAnalyzer, SshTransport } from '@cloudhelm/adapters';
 import { canOfferSuFallback, describeSudoOutcome, isSudoStatusProbe, isSudo, nativePtySuEligible, operationFingerprint, type CommandAnalysis, type ExecutionOptions, type InputRequest, type OperationExecutor, type OperationResult, type ProposedOperation } from '@cloudhelm/core';
 import { aptHasNoRemovals, inputPlan } from './operation-input-plan.js';
+import { verifiedPublishResult, type PublishPackageCredentials } from './publish-package-credentials.js';
 
 type Command = Extract<ProposedOperation, { kind: 'command' }>;
 
@@ -9,13 +10,17 @@ type Command = Extract<ProposedOperation, { kind: 'command' }>;
 export class OperationInputBridge implements OperationExecutor {
   private readonly analyzer = new BashAnalyzer();
   private readonly credentials = new SudoCredentialCache();
-  clearTask(taskId: string): void { this.credentials.clearTask(taskId); }
+  clearTask(taskId: string): void {
+    this.credentials.clearTask(taskId);
+    this.publishCredentials?.revokeTask(taskId);
+  }
   clearTerminal(terminalId: string): void { this.credentials.clearTerminal(terminalId); }
 
   constructor(private readonly terminal: TerminalManager, private readonly ssh: SshTransport,
     private readonly interactions: InteractionCoordinator,
     private readonly onAutoConfirmation?: (taskId: string, hostId: string) => void,
-    private readonly onCredentialReuse?: (taskId: string, hostId: string, operationId: string) => void) {}
+    private readonly onCredentialReuse?: (taskId: string, hostId: string, operationId: string) => void,
+    private readonly publishCredentials?: PublishPackageCredentials) {}
 
   async execute(operation: ProposedOperation, fingerprint: string, signal?: AbortSignal, options?: ExecutionOptions): Promise<OperationResult> {
     if (operation.kind !== 'command') return this.terminal.execute(operation, fingerprint, signal, options);
@@ -144,10 +149,9 @@ export class OperationInputBridge implements OperationExecutor {
     }
   }
 
-  /** Backend-built privilege=root su wrap on the credential-bound native PTY.
-   * su authenticates root directly: the root password is never cached, reused
-   * or rewritten into a sudo outcome — the transport's own privilege metadata
-   * stands, and a failed authentication keeps its transport-classified result. */
+  /** Backend-built su wrap. Normally one private input per operation; a
+   * host-pinned publish pilot may supply credentials only for its exact current
+   * operation and challenge, without changing transport or result attribution. */
   private async dispatchSuWrap(operation: Command, analysis: CommandAnalysis, fingerprint: string,
     signal: AbortSignal | undefined, options: ExecutionOptions | undefined, current: () => boolean): Promise<OperationResult> {
     const { hostId, terminalId, taskId, terminalGeneration } = operation.scope;
@@ -165,19 +169,22 @@ export class OperationInputBridge implements OperationExecutor {
     const businessAnalysis = await this.analyzer.analyze(business);
     if (!current()) throw new Error('Operation authorization expired during analysis');
     const aptGate = inputPlan(businessAnalysis)?.aptInstall === true;
-    let active = true;
+    const packageAuth = operation.publishRecipe ? this.publishCredentials?.enter(operation, connectionGeneration, current) : undefined;
+    let active = true, interrupted = false;
     let waiting: string | undefined;
     let attempts = 0;
-    const maxAttempts = 3;
+    const maxAttempts = packageAuth ? 1 : 3;
     const cancel = () => {
-      if (!active) return;
+      if (!active || interrupted) return;
+      interrupted = true;
       if (waiting && this.terminal.hostOf(terminalId) === hostId) this.terminal.answerAuthentication(terminalId, operation.id, waiting, null);
       waiting = undefined;
       this.interactions.cancelForTerminal(terminalId);
       if (this.terminal.isAgentOwner(terminalId)) this.terminal.suspend(terminalId);
+      packageAuth?.complete(false);
     };
     const unsubscribeAuth = this.terminal.subscribeAuthentication(terminalId, (challenge) => {
-      if (!active) return;
+      if (!active || interrupted) return;
       if (!challenge.prompt) {
         if (waiting === challenge.id) { waiting = undefined; this.interactions.cancelForTerminal(terminalId); }
         return;
@@ -187,26 +194,46 @@ export class OperationInputBridge implements OperationExecutor {
         cancel(); return;
       }
       waiting = challenge.id;
-      const sink: InteractionSink = {
-        isWaiting: (request) => active && current() && waiting === challenge.id
-          && request.operationId === operation.id && request.connectionGeneration === connectionGeneration,
-        deliver: async (request, answer) => {
-          if (!sink.isWaiting(request)) return false;
-          const sent = this.terminal.answerAuthentication(terminalId, operation.id, challenge.id, answer);
-          waiting = undefined;
-          if (!sent) cancel();
-          return sent;
+      const stillWaiting = () => active && !interrupted && waiting === challenge.id && current();
+      const base = { taskId, operationId: operation.id, hostId, terminalId, terminalGeneration, connectionGeneration, recipient: 'su' as const };
+      const isWaiting: InteractionSink['isWaiting'] = (request) => stillWaiting()
+        && request.operationId === operation.id && request.connectionGeneration === connectionGeneration;
+      // Clear waiting before injection: the transport may synchronously report
+      // that the window closed in response to an accepted answer.
+      const send = (answer: string) => {
+        if (!stillWaiting()) return false;
+        waiting = undefined;
+        return this.terminal.answerAuthentication(terminalId, operation.id, challenge.id, answer);
+      };
+      const reused = packageAuth?.reuse(send);
+      if (reused === 'sent') { this.onCredentialReuse?.(taskId, hostId, operation.id); return; }
+      if (reused === 'refused') { cancel(); return; }
+      const requestPassword = async () => {
+        let allowReuse = false;
+        if (packageAuth?.offerReuse) {
+          const once = '仅本次输入', keep = '仅此工作包内复用输入';
+          const consent = await this.interactions.request({ ...base, kind: 'confirmation', prompt: 'su 密码使用范围',
+            reason: '已收到本次已审核操作的私有认证请求。可仅为当前两文件工作包在内存中保留本次输入，短期用于各自独立的认证；拒绝复用不影响逐次输入。', choices: [once, keep] },
+          { isWaiting, deliver: async (request, choice) => {
+            if (!isWaiting(request) || (choice !== once && choice !== keep)) return false;
+            allowReuse = choice === keep;
+            return packageAuth.choose(allowReuse);
+          } });
+          if (consent !== 'submitted' || !stillWaiting()) { cancel(); return; }
         }
+        const goal = operation.scope.goal.replace(/[\u0000-\u001f\u007f]/gu, ' ').slice(0, 160);
+        const status = await this.interactions.request({ ...base, kind: 'secret',
+          prompt: attempts > 1 ? `su 再次请求认证（${attempts}/${maxAttempts}）` : 'su 身份验证',
+          reason: `为了完成“${goal}”，本次已审核的 su 命令需要 root 密码。密码仅通过私有认证窗口发送，不进入命令输入、AI 上下文或日志；${allowReuse ? '短期只在当前工作包内复用，不自动重试。' : '不缓存此次输入。'}` },
+        { isWaiting, deliver: async (request, answer) => {
+          if (!isWaiting(request)) return false;
+          const sent = send(answer);
+          if (!sent || (packageAuth && !packageAuth.remember(answer))) { cancel(); return false; }
+          return true;
+        } });
+        if (status !== 'submitted') cancel();
       };
-      const goal = operation.scope.goal.replace(/[\u0000-\u001f\u007f]/gu, ' ').slice(0, 160);
-      const details: Omit<InputRequest, 'id' | 'expiresAt'> = {
-        taskId, operationId: operation.id, hostId, terminalId, terminalGeneration, connectionGeneration,
-        kind: 'secret', recipient: 'su', prompt: attempts > 1 ? `su 再次请求认证（${attempts}/${maxAttempts}）` : 'su 身份验证',
-        reason: `为了完成“${goal}”，本次已审核的 su 命令需要 root 密码。root 密码仅交给 su 的独立认证进程，不进入命令输入、AI 上下文或日志；本客户端不缓存 root 密码，也不自动重试认证。`
-      };
-      void this.interactions.request(details, sink).then((status) => {
-        if (status !== 'submitted' && active) cancel();
-      }).catch(() => cancel());
+      void requestPassword().catch(() => cancel());
     });
     let output = '';
     let confirmed = false;
@@ -224,9 +251,12 @@ export class OperationInputBridge implements OperationExecutor {
     const onAbort = () => cancel();
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      return await this.terminal.execute(operation, fingerprint, signal, options);
+      const result = await this.terminal.execute(operation, fingerprint, signal, options);
+      packageAuth?.complete(verifiedPublishResult(operation, result));
+      return result;
     } finally {
       active = false;
+      packageAuth?.complete(false);
       if (waiting && this.terminal.hostOf(terminalId) === hostId) this.terminal.answerAuthentication(terminalId, operation.id, waiting, null);
       clearInterval(leaseCheck);
       signal?.removeEventListener('abort', onAbort);

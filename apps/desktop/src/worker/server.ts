@@ -18,6 +18,7 @@ import { cdProbeCommand, isValidRemotePath } from './logical-context.js';
 import { TaskRunner } from './task-runner.js';
 import { assertCommittedRiskAcceptance } from './risk-acceptance.js';
 import { OperationInputBridge } from './operation-input-bridge.js';
+import { PublishPackageCredentials } from './publish-package-credentials.js';
 import { testModelConnection } from '@cloudhelm/adapters';
 import { FileOperationExecutor } from './file-operation-executor.js';
 import { ManualSessionAuthorization } from './manual-session-authorization.js';
@@ -103,11 +104,15 @@ export class WorkerServer {
       } } }),
       closed: (id) => this.post({ event: { type: 'input-close', id } })
     });
+    const publishPilotKey = process.env.CLOUDHELM_TEST_PUBLISH_SU_HOST_KEY;
+    const publishPilot = publishPilotKey && /^SHA256:[A-Za-z0-9+/]{43}=?$/u.test(publishPilotKey)
+      ? { fingerprint: publishPilotKey, credentials: new PublishPackageCredentials() } : undefined;
     this.commands = new OperationInputBridge(this.terminal, this.ssh, this.interactions,
       (taskId, hostId) => this.post({ event: { type: 'task-message', taskId, role: 'system',
         text: `已审核的安装操作在主机 ${hostId} 上需要普通继续确认，APT 报告 0 项删除，已自动回答 y。`, createdAt: Date.now() } }),
-      (taskId, hostId, operationId) => this.post({ diagnostic: { event: 'authentication.reused', taskId, hostId, operationId } }));
-    this.privileged = new PrivilegedRuntime({ terminal: this.terminal, ssh: this.ssh,
+      (taskId, hostId, operationId) => this.post({ diagnostic: { event: 'authentication.reused', taskId, hostId, operationId } }),
+      publishPilot?.credentials);
+    this.privileged = new PrivilegedRuntime({ terminal: this.terminal, ssh: this.ssh, publishCredentialPilot: publishPilot,
       ordinary: new FileOperationExecutor(this.terminal, this.ssh, this.commands),
       jump: (host) => host.jumpHostId ? this.hosts.get(host.jumpHostId) : undefined,
       input: (request, signal) => this.requestPrivateInput(request, signal) });
