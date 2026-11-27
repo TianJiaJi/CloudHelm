@@ -24,6 +24,10 @@ export interface RemoteToolDependencies {
   withPublishPackage?(host: RuntimeHost, plan: import('@cloudhelm/contracts').PublishPackageView, signal: AbortSignal,
     run: (signal: AbortSignal) => ReturnType<RemoteToolDependencies['runOperation']>): ReturnType<RemoteToolDependencies['runOperation']>;
   requestRoot?(host: RuntimeHost, command: string, cwd: string, reason: string, signal?: AbortSignal, method?: import('@cloudhelm/core').PrivilegeMethod): Promise<unknown>;
+  /** Confirmed privileged sessions for root routing (ssh sessions carry root SFTP). */
+  confirmedRootSessions?(): Array<{ sessionId: string; hostId: string; method: 'ssh' | 'su'; runAs: 'root' }>;
+  /** Read-only fixed exec on the login connection (identity probes; never gated). */
+  probeExec?(hostId: string, command: string): Promise<{ exitCode: number; output: string }>;
   scope(host: RuntimeHost, terminalId: string, cwd?: string): OperationScope;
   runOperation(gate: SafetyGate, operation: ProposedOperation, signal: AbortSignal | undefined, hostLabel: string, onFileInspection?: import('@cloudhelm/core').ExecutionOptions['onFileInspection']): Promise<{ result?: import('@cloudhelm/core').OperationResult; readOnly?: boolean; content: Array<{ type: 'text'; text: string }>; details: unknown; structuredContent?: unknown; isError: boolean }>;
 }

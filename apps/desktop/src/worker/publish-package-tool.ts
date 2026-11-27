@@ -7,7 +7,9 @@ import type { RemoteToolDependencies } from './remote-tool-dependencies.js';
 import { blockedOperationFeedback } from './operation-feedback.js';
 import { executePreparedPublish, preparePublishFile, PublishFileSchema, type PreparedPublishFile } from './publish-file-tool.js';
 
-const parameters = Type.Object({ hostId: Type.String(), files: Type.Tuple([PublishFileSchema, PublishFileSchema]) }, { additionalProperties: false });
+// DeepSeek rejects draft-04 tuple syntax (items: [a, b] + additionalItems), so
+// the two-file package is typed as a fixed-length array of publish-file schemas.
+const parameters = Type.Object({ hostId: Type.String(), files: Type.Array(PublishFileSchema, { minItems: 2, maxItems: 2 }) }, { additionalProperties: false });
 
 export function createPublishPackageTool(deps: RemoteToolDependencies, gate: SafetyGate): BusinessTool<Static<typeof parameters>> {
   return {

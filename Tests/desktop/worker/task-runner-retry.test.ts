@@ -9,7 +9,7 @@ it('retries the post-tool HTTP request without repeating the completed remote ac
   let requests = 0;
   const fixture = await openAiFixture(async () => {
     requests++;
-    if (requests === 1) return { calls: [{ id: 'disk', name: 'run_remote', arguments: { hostId: 'host', command: 'df -h' } }] };
+    if (requests === 1) return { calls: [{ id: 'disk', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'df -h' } }] };
     if (requests === 2) return { error: 'temporary gateway outage', status: 502 };
     return { text: '已有磁盘观察结果，无需重复执行。' };
   });

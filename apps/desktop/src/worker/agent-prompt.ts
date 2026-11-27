@@ -33,17 +33,17 @@ export const executionGuidelines = `# Choose the next step
 - Use a pipeline only when necessary for one bounded query; keep its stages minimal.
 - Keep a pending, denied, canceled or expired operation as recorded; after review or explicit direction, submit any revised operation through normal backend checks.
 - Dedicated tools may include documented preflight/verification steps.
-- Use run_remote.cwd for the working directory instead of cd.
+- Use shell exec's cwd (or set_default_cwd for a sustained area) for the working directory instead of cd.
 - Request private on-demand authentication; interactive credential commands stay out.
 
 # Root operations
-- Run as root via run_remote privilege=root with one literal command; the backend confirms UID and lets the user select sudo or su before privileged dispatch. Do not predict the selected route or promise a switch.
+- Run as root via the dedicated root paths: manage_service or file-tool identity=root with one literal action; the backend confirms UID and lets the user select sudo or su before privileged dispatch. Do not predict the selected route or promise a switch.
 - Keep sudo probes (sudo -n true, sudo -l, sudo -v) out of the command.
 - Pipelines, redirections, sudo -S, su and nested shells stay out; the backend routes identity itself.
 - Trust status, exit and authentication results; use read_operation_log for truncation.
 
 # File changes
-- Legacy write_remote_file/upload_selected_file create NEW files only; hashes and root identity leave that unchanged; only controlled transactions preserve inspected ACL/xattr.
+- file write/upload handle conflicts through the declared conflict strategy and return a receipt; only controlled transactions preserve inspected ACL/xattr.
 - Preview hashes grant no approval or lock; read_remote_file/prepare_remote_edit (privilege=root if required) then apply_remote_edit with its backend editId; review binds content, identity and metadata.
 - A missing editId is a stop signal: build one via read_remote_file/prepare_remote_edit; Shell staging, identity changes and delete/recreate stay outside the supported flow.
 - Verify the receipt; check_remote_edit proves syntax only. restore_remote_edit needs an unchanged confirmed target and new review; unknown effects call for inspection.

@@ -59,7 +59,7 @@ it('an authorized operation reaches the transport exactly once across propose, a
   const f = await securityWorker(hostOf('ask'), { autoRejectApproval: false });
   const model = await openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'docker build .' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec', hostId: 'host', command: 'docker build .' } }] };
     }
     return { text: '已完成。' };
   });
@@ -102,9 +102,9 @@ it('two follow-up messages queued concurrently deliver once each and dispatch tw
   const model = await openAiFixture(async () => {
     requests++;
     if (requests === 1) { await firstReply; return { text: '开始处理。' }; }
-    if (requests === 2) return { calls: [{ id: 'run-a', name: 'run_remote', arguments: { hostId: 'host', command: 'echo g4-a' } }] };
+    if (requests === 2) return { calls: [{ id: 'run-a', name: 'shell', arguments: { action: 'exec', hostId: 'host', command: 'echo g4-a' } }] };
     if (requests === 3) return { text: '第一条已执行。' };
-    if (requests === 4) return { calls: [{ id: 'run-b', name: 'run_remote', arguments: { hostId: 'host', command: 'echo g4-b' } }] };
+    if (requests === 4) return { calls: [{ id: 'run-b', name: 'shell', arguments: { action: 'exec', hostId: 'host', command: 'echo g4-b' } }] };
     return { text: '第二条已执行。' };
   });
   const task: TaskView = { id: 'g4-queue', goal: '初始请求', hostIds: ['host'], localScopes: [],
@@ -171,7 +171,7 @@ it('an ssh reconnect during an in-flight handover neither resets nor duplicates 
   const f = await securityWorker(hostOf('permissive'));
   const model = await openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-reconnect' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec', hostId: 'host', command: 'touch /tmp/g4-reconnect' } }] };
     }
     return { text: '已完成。' };
   });
@@ -204,7 +204,7 @@ it('two worker servers never share one task: ownership is visible, fenced and tr
   try {
     const modelA = await openAiFixture(async (request) => {
       if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-        return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-owner-a' } }] };
+        return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec', hostId: 'host', command: 'touch /tmp/g4-owner-a' } }] };
       }
       return { text: '已完成。' };
     });
@@ -224,7 +224,7 @@ it('two worker servers never share one task: ownership is visible, fenced and tr
 
     const modelB = await openAiFixture(async (request) => {
       if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-        return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-owner-b' } }] };
+        return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec', hostId: 'host', command: 'touch /tmp/g4-owner-b' } }] };
       }
       return { text: '已完成。' };
     });

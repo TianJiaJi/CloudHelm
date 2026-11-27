@@ -49,7 +49,7 @@ describe('deployment sudo recovery through the model protocol, gate and authenti
     let requests = 0;
     const fixture = await openAiFixture(async (request) => {
       requests++;
-      if (requests === 1) return { calls: [{ id: 'unsupported', name: 'run_remote', arguments: { hostId: 'host', command } }] };
+      if (requests === 1) return { calls: [{ id: 'unsupported', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command } }] };
       const feedback = fixtureMessageText(request.messages.find((message) => message.tool_call_id === 'unsupported')!);
       expect(feedback).toContain('No command sent; effects: none');
       expect(feedback).toContain('unsupported by the private authentication channel');
@@ -80,7 +80,7 @@ describe('deployment sudo recovery through the model protocol, gate and authenti
       let requests = 0;
       const fixture = await openAiFixture(async (request) => {
         requests++;
-        if (requests === 1) return { calls: [{ id: 'bounded', name: 'run_remote', arguments: { hostId: 'host', command } }] };
+        if (requests === 1) return { calls: [{ id: 'bounded', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command } }] };
         expect(fixtureMessageText(request.messages.find((message) => message.tool_call_id === 'bounded')!)).toContain('ok');
         return { text: '查询已完成。' };
       });
@@ -109,12 +109,12 @@ describe('deployment sudo recovery through the model protocol, gate and authenti
       if (request.review) throw new Error('Permissive fixture does not need a model review');
       requests++;
       expect(JSON.stringify(request.messages)).not.toContain('synthetic-private-password');
-      if (requests === 1) return { calls: [{ id: 'initial', name: 'run_remote', arguments: { hostId: 'host', command: first } }] };
+      if (requests === 1) return { calls: [{ id: 'initial', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: first } }] };
       if (requests === 2) {
         const result = fixtureMessageText(request.messages.find((message) => message.role === 'tool' && message.tool_call_id === 'initial')!);
-        if (first === 'sudo docker ps') { expect(result).toContain('Authentication: succeeded'); expect(result).not.toContain('Sorry, try again.'); }
+        if (first === 'sudo docker ps') { expect(result).toContain('"status":"done"'); expect(result).toContain('"exitCode":0'); expect(result).toContain('CONTAINER ID IMAGE'); expect(result).not.toContain('Sorry, try again.'); }
         else { expect(result).toContain('No command sent'); expect(result).toContain('不被支持'); }
-        return { calls: [{ id: 'build', name: 'run_remote', arguments: { hostId: 'host', cwd: '/srv/app', command: 'sudo docker compose build' } }] };
+        return { calls: [{ id: 'build', name: 'shell', arguments: { action: 'exec',  hostId: 'host', cwd: '/srv/app', command: 'sudo docker compose build' } }] };
       }
       expect(requests).toBe(3);
       return { text: '镜像构建完成。' };

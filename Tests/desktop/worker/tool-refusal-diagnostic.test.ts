@@ -14,16 +14,17 @@ function fixture() {
 }
 
 it('reports a fixed refusal code for pre-dispatch rejections without touching the host', async () => {
-  const f = fixture(), remote = f.tools.find((tool) => tool.name === 'run_remote')!;
-  expect(await remote.execute('call', { hostId: 'foreign', command: 'id' } as never)).toMatchObject({ isError: true });
-  expect(f.refused).toHaveBeenLastCalledWith('run_remote', 'out-of-scope-host');
-  expect(await remote.execute('call', { hostId: 'host', command: 'id', privilege: 'root', sessionId: 'legacy' } as never))
+  const f = fixture(), upload = f.tools.find((tool) => tool.name === 'upload_selected_file')!;
+  expect(await upload.execute('call', { hostId: 'foreign', localPath: '/local/file', remotePath: '/srv/new' } as never)).toMatchObject({ isError: true });
+  expect(f.refused).toHaveBeenLastCalledWith('upload_selected_file', 'out-of-scope-host');
+  const service = f.tools.find((tool) => tool.name === 'manage_service')!;
+  expect(await service.execute('call', { hostId: 'host', unit: 'app.service', action: 'inspect', privilege: 'root', sessionId: 'legacy' } as never))
     .toMatchObject({ isError: true });
-  expect(f.refused).toHaveBeenLastCalledWith('run_remote', 'conflicting-identity');
-  const write = f.tools.find((tool) => tool.name === 'write_remote_file')!;
-  expect(await write.execute('call', { hostId: 'host', path: '/srv/a', content: 'x', createOnly: true,
-    expectedSha256: 'a'.repeat(64) } as never)).toMatchObject({ isError: true });
-  expect(f.refused).toHaveBeenLastCalledWith('write_remote_file', 'invalid-file-condition');
+  expect(f.refused).toHaveBeenLastCalledWith('manage_service', 'conflicting-identity');
+  const prepare = f.tools.find((tool) => tool.name === 'prepare_remote_edit')!;
+  expect(await prepare.execute('call', { hostId: 'host', path: '/srv/a', privilege: 'root', expectedSha256: 'a'.repeat(64), oldText: '', newText: 'x' } as never))
+    .toMatchObject({ isError: true });
+  expect(f.refused).toHaveBeenLastCalledWith('prepare_remote_edit', 'file-transactions-unavailable');
   expect(f.refused.mock.calls.every((call) => call.length === 2)).toBe(true);
 });
 

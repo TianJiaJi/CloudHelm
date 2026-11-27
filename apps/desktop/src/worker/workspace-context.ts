@@ -1,4 +1,4 @@
-import { HOST_ENVIRONMENT_MAX_AGE_MS, redactOutput, type HostEnvironmentAccess, type HostEnvironmentObservation, type BusinessTool } from '@cloudhelm/core';
+import { HOST_ENVIRONMENT_MAX_AGE_MS, redactOutput, type HostEnvironmentAccess, type HostEnvironmentObservation, type BusinessTool, type ShellJobSummary } from '@cloudhelm/core';
 import type { OperationView } from '@cloudhelm/contracts';
 import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
 import { Type, type Static } from 'typebox';
@@ -38,10 +38,24 @@ const historyParameters = Type.Object({
 }, { additionalProperties: false });
 type HistoryQuery = Static<typeof historyParameters>;
 
+/** Live shell-job projection (jobId/命令/时长/所属终端/label) from the
+ * backend-owned shell-jobs registry. Facts only; a listed job is neither
+ * permission to interact nor evidence of business success. */
+function shellJobProjection(hostId: string, shellJobs?: () => ShellJobSummary[]) {
+  const jobs = shellJobs?.().filter((job) => job.hostId === hostId) ?? [];
+  return jobs.slice(0, 20).map((job) => ({
+    jobId: redactOutput(job.jobId).slice(0, 128), terminalId: job.terminalId ?? null,
+    label: job.label === undefined ? null : redactOutput(job.label).slice(0, 64),
+    command: redactOutput(job.command).slice(0, 384), background: job.background,
+    status: job.status, startedAt: job.startedAt,
+    durationMs: job.durationMs ?? null, exitCode: job.exitCode ?? null
+  }));
+}
+
 /** Searches the durable operation ledger, not the model's compacted transcript.
  * Denied/unknown/observed are preserved; no record is a timeless idempotency key. */
 export function queryOperationHistory(taskId: string, host: RuntimeHost, operations: OperationView[], query: HistoryQuery,
-  access?: HostEnvironmentAccess) {
+  access?: HostEnvironmentAccess, shellJobs?: () => ShellJobSummary[]) {
   if (query.hostId !== host.id) throw new Error('Host history is outside the current authorization');
   const words = redactOutput(query.query ?? '').toLocaleLowerCase().split(/\s+/u).filter(Boolean);
   const current = hostEnvironmentSnapshot(host, access);
@@ -59,6 +73,7 @@ export function queryOperationHistory(taskId: string, host: RuntimeHost, operati
   const result = { version: 1, kind: 'operation-history', taskId, hostId: host.id,
     authority: 'historical actions and observations only; current state must be checked read-only if needed; never replay to recover output',
     totalMatches: matches.length, nextBeforeOperationId: cursor + 1 + page.length < matches.length ? page.at(-1)!.id : null,
+    liveShellJobs: shellJobProjection(host.id, shellJobs),
     operations: page.map((op) => ({
       operationId: op.id, createdAt: op.createdAt,
       binding: op.executionContext && current.connectionId && op.loginAs === host.username
@@ -95,7 +110,7 @@ export function queryOperationHistory(taskId: string, host: RuntimeHost, operati
 }
 
 export function createWorkspaceContextTools(taskId: string, hosts: RuntimeHost[], operations: () => OperationView[],
-  access?: HostEnvironmentAccess, assertActive: () => void = () => {}): BusinessTool[] {
+  access?: HostEnvironmentAccess, assertActive: () => void = () => {}, shellJobs?: () => ShellJobSummary[]): BusinessTool[] {
   const hostFor = (id: string) => {
     assertActive();
     const host = hosts.find((candidate) => candidate.id === id);
@@ -108,7 +123,7 @@ export function createWorkspaceContextTools(taskId: string, hosts: RuntimeHost[]
     description: 'Search all recorded actions/observations in this conversation and authorized login, including before compaction. Query uses literal words, not regex. Pages are newest first. Previous success is not current state or permission to repeat. Use read_operation_log for full retained output.',
     execute: async (_id, input, signal) => {
       signal?.throwIfAborted();
-      const data = queryOperationHistory(taskId, hostFor(input.hostId), operations(), input, access);
+      const data = queryOperationHistory(taskId, hostFor(input.hostId), operations(), input, access, shellJobs);
       return { content: [{ type: 'text', text: JSON.stringify(data) }], details: data, structuredContent: data };
     }
   };

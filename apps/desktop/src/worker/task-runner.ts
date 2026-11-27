@@ -19,6 +19,8 @@ import { taskPreparation, type PreparationSnapshot } from './task-preparation.js
 import { taskContextSnapshot } from './task-context.js';
 import { TaskProgress } from './task-progress.js';
 import { observeProgressTools } from './task-progress-observer.js';
+import { ActionRecorder } from '@cloudhelm/application';
+import { createJsonlSink, withActionRecording, type JobEventNotification } from './tool-action-hook.js';
 import { RequestBudgetError, PrivilegeError, privilegeGuidance, safeDiagnostic, type ConversationSession, type SessionStorage, type DiagnosticEvent, type OperationResult, type OperationExecutor, type OperationScope, type ScriptInspector } from '@cloudhelm/core';
 import type { LocalScope, OperationView, InterruptionSource, UserInterruption, PreauthorizationScope, PublishPackageView, ReviewMode, ResumeReason, TaskStatus, TaskView } from '@cloudhelm/contracts';
 import { isActiveTaskStatus, mergeConnectionLosses } from '@cloudhelm/contracts';
@@ -29,6 +31,10 @@ import { IntentManager } from './intent-manager.js';
 import { RecoveryManager } from './recovery-manager.js';
 import { createRemoteTools } from './remote-tools.js';
 import type { RemoteToolDependencies } from './remote-tool-dependencies.js';
+import type { RemoteFileIo } from './remote-file-io.js';
+import { createFileTool } from './file-tool.js';
+import { ShellRuntime } from './shell-runtime.js';
+import { createShellTool } from './shell-tool.js';
 import { blockedOperationFeedback } from './operation-feedback.js';
 import { createTaskPrompt } from './task-prompt.js';
 import { WorkJournal } from './work-journal.js';
@@ -61,6 +67,8 @@ export class TaskRunner {
   private status: TaskStatus = 'draft';
   private resumeReason?: ResumeReason;
   private readonly logicalContexts: LogicalContextTracker;
+  private readonly recorder: ActionRecorder;
+  private readonly shell: ShellRuntime;
 
   constructor(
     readonly task: TaskView,
@@ -78,7 +86,9 @@ export class TaskRunner {
     private readonly environment?: HostEnvironmentAccess,
     priorInputs: readonly ConversationInput[] = [],
     private readonly readRemoteFile?: (hostId: string, path: string, cwd: string | undefined, signal?: AbortSignal, maxBytes?: number) => Promise<import('./remote-tool-dependencies.js').RemoteFileSnapshot>,
-    private readonly verifyDefaultCwd?: (hostId: string, path: string) => Promise<{ canonical: string } | { failed: true }>
+    private readonly verifyDefaultCwd?: (hostId: string, path: string) => Promise<{ canonical: string } | { failed: true }>,
+    private readonly probeExec?: (hostId: string, command: string) => Promise<{ exitCode: number; output: string }>,
+    private readonly fileIo?: RemoteFileIo
   ) {
     const unobservedConnection = randomUUID();
     this.terminalPool = new ConversationTerminalPool(task.id, terminal, openTerminal, (hostId) => {
@@ -178,12 +188,22 @@ export class TaskRunner {
       this.publishExecution();
     }, () => this.verificationOperations(), () => this.verification.id, task.report);
     this.localFiles = new LocalFileAccess(task.localScopes ?? []);
+    this.recorder = new ActionRecorder(
+      storage ? createJsonlSink(`${storage.directory.replace(/[\\/]+$/u, '')}/actions.jsonl`,
+        (error) => this.diagnostic({ event: 'action-recorder.sink-failed', error: String(error), level: 'error' })) : undefined,
+      (error) => this.diagnostic({ event: 'action-recorder.failed', error: String(error), level: 'error' }));
+    this.shell = new ShellRuntime({ taskId: task.id, hosts: this.hosts, terminal, executor,
+      background: this.background, ensureTerminal: (hostId) => this.ensureTerminal(hostId),
+      scope: (host, terminalId, cwd) => this.scope(host, terminalId, cwd),
+      runOperation: (gate, operation, signal, label) => this.execution.runOperation(gate, operation, signal, label),
+      createGate: (custom) => this.execution.createGate(custom), operations: () => this.operationViews(),
+      assertActive: () => this.assertRemoteActive(), probeExec });
   }
 
   private async initializeSession(thinkingLevel?: import('@cloudhelm/core').ThinkingLevel): Promise<void> {
     const gate = this.execution.createGate();
     const selectElevation = this.privileged?.selectElevation;
-    const remoteTools = createRemoteTools({ hosts: this.hosts, localFiles: this.localFiles,
+    const remoteDeps: RemoteToolDependencies = { hosts: this.hosts, localFiles: this.localFiles,
       taskId: this.task.id, controlledFiles: this.executor.supportsFileTransactions, fileBinding: () => this.requestGeneration(), fileOperations: () => this.operationViews(),
       refused: (tool, code) => this.diagnostic({ event: 'tool.refused', tool, errorCode: code }),
       background: (signal, run) => this.background.withLifetime(signal, run),
@@ -213,7 +233,12 @@ export class TaskRunner {
         if (operation.kind === 'command' && operation.privilege === 'root' && (feedback.result?.privilege?.method === 'su'
           || feedback.result?.status === 'unknown' || feedback.result?.status === 'handed-over')) this.invalidateElevation();
         return feedback;
-      } }, gate);
+      },
+      confirmedRootSessions: () => this.privileged?.confirmed?.() ?? [],
+      probeExec: this.probeExec };
+    const remoteTools = [...createRemoteTools(remoteDeps, gate),
+      ...(this.fileIo ? [createFileTool(remoteDeps, gate, { io: this.fileIo,
+        downloadDirectory: this.storage ? `${this.storage.directory.replace(/[\\/]+$/u, '')}/downloads` : undefined })] : [])];
     const currentSystemPrompt = createTaskPrompt(this.task, this.hosts, () => this.operationViews(), () => this.verificationOperations(), this.privileged, () => this.journal.hasReport(), () => this.intents.snapshot(), () => this.journal.submissionClosed(), this.environment);
     this.agent = await createConversationSession({
       thinkingLevel, profile: this.profile, storage: this.storage,
@@ -222,16 +247,20 @@ export class TaskRunner {
       queryReferenceAllowed: (id) => this.execution.hasOperation(id) || this.hosts.some((host) => host.id === id)
         || this.terminalPool.owns(id) || this.execution.operationsSnapshot().some((op) => op.executionJob?.jobId === id),
       systemPrompt: currentSystemPrompt(), currentSystemPrompt,
-      tools: observeProgressTools([...remoteTools, createSetDefaultCwdTool({ hosts: this.hosts,
-        verify: this.verifyDefaultCwd ? (hostId, path) => this.verifyDefaultCwd!(hostId, path) : undefined,
+      tools: withActionRecording(observeProgressTools([...remoteTools, createSetDefaultCwdTool({ hosts: this.hosts,
+        verify: this.verifyDefaultCwd ? (hostId: string, path: string) => this.verifyDefaultCwd!(hostId, path) : undefined,
         apply: (hostId, loginAs, canonical) => this.logicalContexts.setExplicit(hostId, loginAs, canonical, () => this.reviews.invalidate()),
         assertActive: () => this.assertRemoteActive() }),
+        createShellTool({ runtime: this.shell, gate: () => gate,
+          refused: (tool, code) => this.diagnostic({ event: 'tool.refused', tool, errorCode: code }) }),
         createBackgroundJobTool({ background: this.background, terminal: this.terminal,
         executor: this.executor, hosts: this.hosts, operations: () => this.operationViews(), assertActive: () => this.assertRemoteActive(),
         scope: (host, id, cwd) => this.scope(host, id, cwd), runOperation: (gate, operation, signal, label) => this.execution.runOperation(gate, operation, signal, label),
         createGate: (executor) => this.execution.createGate(executor) }),
-        ...createWorkspaceContextTools(this.task.id, this.hosts, () => this.operationViews(), this.environment, () => this.assertRemoteActive()),
+        ...createWorkspaceContextTools(this.task.id, this.hosts, () => this.operationViews(), this.environment, () => this.assertRemoteActive(),
+          () => this.shell.jobSummaries()),
         ...this.journal.tools().filter((tool) => tool.name !== 'submit_verification')], this.progress, () => this.operationViews()),
+        { taskId: this.task.id, recorder: this.recorder, jobEvents: () => this.drainJobEvents() }),
       clarification: { ask: (id, questions, signal) => {
         this.assertRemoteActive();
         return this.intents.askClarification(id, questions, signal);
@@ -377,6 +406,7 @@ export class TaskRunner {
     this.agent?.dispose();
     this.signals.clearCredentials?.();
     this.privileged?.close();
+    this.shell.dispose();
     this.terminalPool.dispose();
   }
 
@@ -449,6 +479,11 @@ export class TaskRunner {
     this.signals.diagnostic?.(safeDiagnostic({ ...event, taskId: this.task.id }));
   }
 
+  /** Completed background-job notifications that ride along on the next tool result. */
+  private drainJobEvents(): JobEventNotification[] {
+    return this.shell.drainJobEvents();
+  }
+
   private assertRemoteActive(): void {
     if (this.remoteBlocked || !['running', 'waiting-review'].includes(this.status)) {
       throw new Error(this.remoteBlocked ?? 'Task is paused; wait for an explicit user continuation.');
@@ -470,6 +505,16 @@ export class TaskRunner {
 
   recordRemoteResult(result: OperationResult): void {
     this.execution.recordRemoteResult(result);
+  }
+
+  /** Credential auto-fill reached the private channel (spec v1.3 §5): the event
+   * carries identifiers only — no secret ever enters the stream or the context. */
+  recordCredentialAutofill(hostId: string, operationId: string): void {
+    const marked = this.shell.markCredentialAutofill(hostId, operationId);
+    this.recorder.record({ taskId: this.task.id, action: 'credential-autofill',
+      params: { hostId, operationId, jobMarked: marked !== undefined },
+      hostId, ...(marked !== undefined ? { terminalId: marked.terminalId, jobId: marked.jobId } : {}),
+      outcome: { status: 'autofilled' }, durationMs: 0 });
   }
 
   /** Cross-conversation recovery resolves outcomes this task may have created earlier. */

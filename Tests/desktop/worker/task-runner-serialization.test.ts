@@ -12,8 +12,8 @@ describe('remote operation serialization', () => {
     const fixture = await openAiFixture(async () => {
       requests++;
       return requests === 1 ? { calls: [
-        { id: 'identity', name: 'run_remote', arguments: { hostId: 'fixture', command: 'id' } },
-        { id: 'disk', name: 'run_remote', arguments: { hostId: 'fixture', command: 'df -h' } }
+        { id: 'identity', name: 'shell', arguments: { action: 'exec',  hostId: 'fixture', command: 'id' } },
+        { id: 'disk', name: 'shell', arguments: { action: 'exec',  hostId: 'fixture', command: 'df -h' } }
       ] } : { text: '检查完成。' };
     });
     const host: RuntimeHost = { id: 'fixture', label: '本地测试', address: '192.0.2.1', port: 22, username: 'ubuntu',

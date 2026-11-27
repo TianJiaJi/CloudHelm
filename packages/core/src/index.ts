@@ -43,3 +43,8 @@ export * from './service-observation.js';
 
 export * from './message-content.js';
 export * from './context-budget.js';
+export * from './action-event.js';
+export * from './shell-tool.js';
+export * from './file-tool.js';
+export * from './credential-prompt-patterns.js';
+export * from './terminal-keys.js';

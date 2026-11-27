@@ -14,7 +14,7 @@ describe('AI denial manual review', () => {
       if (request.review) { reviews++; return { text: '{"verdict":"deny","reason":"Unclear script effect"}' }; }
       turns++;
       return turns <= 2 || turns === 4
-        ? { calls: [{ id: `opaque-${turns}`, name: 'run_remote', arguments: { hostId: 'host',
+        ? { calls: [{ id: `opaque-${turns}`, name: 'shell', arguments: { action: 'exec',  hostId: 'host',
           command: turns === 4 ? 'python3 -c "print(2)"' : 'python3 -c "print(1)"' } }] }
         : { text: '审核拒绝，原操作未执行。' };
     });

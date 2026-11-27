@@ -20,7 +20,7 @@ it.each([
   const f = await securityWorker(host);
   const model = await openAiFixture(async (request) => request.messages.some((message) => message.role === 'tool')
     ? { text: '用户拒绝，未执行。' }
-    : { calls: [{ id: 'review', name: 'run_remote', arguments: { hostId: host.id, command } }] });
+    : { calls: [{ id: 'review', name: 'shell', arguments: { action: 'exec',  hostId: host.id, command } }] });
   try {
     const task = f.task('维护应用并核对影响');
     await f.start(task, { provider: 'cloudhelm-custom', modelId: 'fixture', apiKey: 'fixture-only', baseUrl: model.baseUrl });

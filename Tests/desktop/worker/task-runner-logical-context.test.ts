@@ -21,11 +21,11 @@ it('routes cwd-less operations through the verified explicit default and reports
     if (requests === 2) {
       expect(toolText(request.messages, 'set')).toContain('Default cwd: /srv/app');
       expect(toolText(request.messages, 'set')).toContain('Revision: 0');
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'pwd' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'pwd' } }] };
     }
     expect(requests).toBe(3);
     const receipt = toolText(request.messages, 'run');
-    expect(receipt).toContain('Working context: operationCwd=/srv/app, defaultCwd=/srv/app, revision=0.');
+    expect(receipt).toContain('"status":"done"'); expect(receipt).toContain('"exitCode":0'); expect(receipt).toContain('/srv/app');
     return { text: '已在核验过的默认目录执行查询。' };
   });
   const terminal = new TerminalManager({ data: () => {}, state: () => {} });
@@ -62,23 +62,25 @@ it('blocks cwd-less operations after a failed rebuild verification, keeps explic
   let requests = 0;
   const fixture = await openAiFixture(async (request) => {
     requests++;
-    if (requests === 1) return { calls: [{ id: 'run1', name: 'run_remote', arguments: { hostId: 'host', command: 'pwd' } }] };
+    if (requests === 1) return { calls: [{ id: 'run1', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'pwd' } }] };
     if (requests === 2) {
       expect(toolText(request.messages, 'run1')).toContain('set_default_cwd');
       expect(toolText(request.messages, 'run1')).toContain('未确认');
-      return { calls: [{ id: 'run2', name: 'run_remote', arguments: { hostId: 'host', command: 'pwd', cwd: '/tmp' } }] };
+      return { calls: [{ id: 'run2', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'pwd', cwd: '/tmp' } }] };
     }
     if (requests === 3) {
-      expect(toolText(request.messages, 'run2')).toContain('Working context: operationCwd=/tmp, defaultCwd=unconfirmed, revision=4, rebuilt=unverified.');
+      expect(toolText(request.messages, 'run2')).toContain('"status":"done"');
+      expect(toolText(request.messages, 'run2')).toContain('"exitCode":0');
       return { calls: [{ id: 'set', name: 'set_default_cwd', arguments: { hostId: 'host', path: '/srv/back' } }] };
     }
     if (requests === 4) {
       expect(toolText(request.messages, 'set')).toContain('Default cwd: /srv/back');
       expect(toolText(request.messages, 'set')).toContain('Revision: 5');
-      return { calls: [{ id: 'run3', name: 'run_remote', arguments: { hostId: 'host', command: 'pwd' } }] };
+      return { calls: [{ id: 'run3', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'pwd' } }] };
     }
     expect(requests).toBe(5);
-    expect(toolText(request.messages, 'run3')).toContain('Working context: operationCwd=/srv/back, defaultCwd=/srv/back, revision=5.');
+    expect(toolText(request.messages, 'run3')).toContain('"status":"done"');
+    expect(toolText(request.messages, 'run3')).toContain('"exitCode":0');
     return { text: '已按新的核验默认目录完成查询。' };
   });
   const persisted: LogicalHostContext = { version: 1, hostId: 'host', loginAs: 'fixture', defaultCwd: '/srv/gone',

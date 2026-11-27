@@ -2,7 +2,7 @@
 
 ## 常规操作流程（P0＋P1）
 
-AI 对一个具体字面命令设置 `run_remote(privilege="root")`，无需准备上下文或传 sessionId。后端通过审计的 `id -u` 在当前连接／终端／授权租约内确认 UID；已是 root 时直接审核执行，否则先构造 sudo 命令和 root 目标身份再审核。授权指纹包含目标权限，执行意图去重不因新增权限字段失效。
+AI 经受控工具的操作级 root 意图请求提权（`manage_service` 的 privilege=root、受控读取/编辑套件的 privilege=root），无需准备上下文或传 sessionId。后端通过审计的 `id -u` 在当前连接／终端／授权租约内确认 UID；已是 root 时直接审核执行，否则先构造 sudo 命令和 root 目标身份再审核。授权指纹包含目标权限，执行意图去重不因新增权限字段失效。
 
 固定传输组件针对本次命令执行内部非交互 `sudo -n -l -- <精确argv>`，并在查询结束后再次等待后台复核；该阶段没有业务派发，也不索密。列表策略不能代替命令认证策略：查询因需密码等原因不确定时不授权身份后备，复核后由原已审核命令自行通过 sudo 策略与认证。实际派发仍执行原 sudo 目标程序，不用 root Shell 包装业务命令。sudo 不可用或该命令被 sudo 授权拒绝，且传输证明未启动、无影响时，可提出受控 su，用户确认后新身份／新操作重新审核。没有 sudo 时建议配置而非强制安装，安装与 sudoers 修改必须另行授权。root SSH 仅显式选择，取消／拒绝／未知／部分影响不触发后备。
 
@@ -10,7 +10,7 @@ AI 对一个具体字面命令设置 `run_remote(privilege="root")`，无需准�
 
 ## 受控 su 备选（legacy 上下文入口已移除）
 
-legacy `request_root_session` 工具与 `CLOUDHELM_LEGACY_ROOT_SESSIONS` 开关已随 P1a（2026-11-19）移除；模型侧正常入口只有 `run_remote(privilege="root")`。root SSH 仍仅显式选择，不自动尝试。
+legacy `request_root_session` 工具与 `CLOUDHELM_LEGACY_ROOT_SESSIONS` 开关已随 P1a（2026-11-19）移除；旧 `run_remote(privilege="root")` 入口亦已随 v1.3 工具面切换退役。模型侧正常入口是受控工具的操作级 root 意图（`manage_service` 的 privilege=root、受控读取/编辑套件的 privilege=root；`file` 的 identity=root 走用户确认后的 root SSH 会话）。root SSH 仍仅显式选择，不自动尝试。
 
 - 受控 su 由结构化反馈触发：sudo 失败且传输证明业务未启动、无影响时，后端提出 su 备选，用户确认后本次业务命令被包装为单条字面 `su -c` 形态，经独立 SafetyGate 审核后在凭据绑定的 native PTY 上派发。无会话、无持久凭据、每次派发一个密码窗口。
 - 开窗条件：客户端生成的 nonce 标记（wrapper printf 前导、PTY ECHO=0、业务代码尚未运行，不可被 payload 伪造复现）＋ LC_ALL=C 下 `Password: ` 提示，双条件按序满足才开窗；状态机一次进出，注入后窗口立即关闭。

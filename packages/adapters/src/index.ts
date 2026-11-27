@@ -12,3 +12,5 @@ export * from './pi-selected-read.js';
 export * from './pi-content-model.js';
 export * from './shell-integration.js';
 export * from './terminal-codec.js';
+export * from './terminal-screen.js';
+export * from './process-probe.js';

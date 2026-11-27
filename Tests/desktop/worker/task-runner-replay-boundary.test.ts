@@ -17,7 +17,7 @@ async function opened(priorStatus?: OperationView['status']) {
   let requests = 0;
   const fixture = await openAiFixture(async () => {
     requests++;
-    if (requests === 1) return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'pwd' } }] };
+    if (requests === 1) return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'pwd' } }] };
     return { text: '已观察。' };
   });
   const view = task(); const terminal = new TerminalManager({ data() {}, state() {} });

@@ -12,10 +12,10 @@ it('does not expose a report tool or repair loop even when a stale model request
     requests++;
     if (requests === 1) {
       expect(request.tools!.some((tool) => tool.function.name === 'submit_verification')).toBe(false);
-      return { calls: [{ id: 'create', name: 'run_remote', arguments: { hostId: 'host', command: 'mkdir -p /srv/report-fixture' } }] };
+      return { calls: [{ id: 'create', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'mkdir -p /srv/report-fixture' } }] };
     }
-    if (requests === 2) return { calls: [{ id: 'script', name: 'run_remote', arguments: { hostId: 'host', command: 'python3 /srv/report-fixture/test.py' } }] };
-    if (requests === 3) return { calls: [{ id: 'inspect', name: 'run_remote', arguments: { hostId: 'host', command: 'stat /srv/report-fixture' } }] };
+    if (requests === 2) return { calls: [{ id: 'script', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'python3 /srv/report-fixture/test.py' } }] };
+    if (requests === 3) return { calls: [{ id: 'inspect', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'stat /srv/report-fixture' } }] };
     const text = (callId: string) => fixtureMessageText(request.messages.find((message) => message.tool_call_id === callId)!);
     if (requests === 4) {
       return { calls: [{ id: 'bad-report', name: 'submit_verification', arguments: { version: 3 } }] };

@@ -58,7 +58,7 @@ function operationsOf(f: WorkerFixture, taskId: string): OperationView[] {
 function writeModel(command: string, reply: string) {
   return openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command } }] };
     }
     return { text: reply };
   });

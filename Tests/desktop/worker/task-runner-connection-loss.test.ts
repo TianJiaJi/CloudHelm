@@ -32,7 +32,7 @@ it('records in-flight work as handed off or unclear and never revises the loss-t
   let requests = 0;
   const fixture = await openAiFixture(async () => {
     requests++;
-    if (requests === 1) return { calls: [{ id: 'disk', name: 'run_remote', arguments: { hostId: 'host', command: 'df -h' } }] };
+    if (requests === 1) return { calls: [{ id: 'disk', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'df -h' } }] };
     return { text: '已核验磁盘状态。' };
   });
   const task: TaskView = { id: 'loss-inflight', goal: '检查磁盘占用', hostIds: [host.id], localScopes: [], provider: 'cloudhelm-custom',

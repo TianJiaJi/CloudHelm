@@ -35,9 +35,9 @@ async function setup(stop = false, commitOperation?: TaskSignals['commitOperatio
   let requests = 0, jobId: string | undefined;
   const fixture = await openAiFixture(async () => {
     requests++;
-    if (requests === 1) return { calls: [{ id: 'service', name: 'run_remote', arguments: {
+    if (requests === 1) return { calls: [{ id: 'service', name: 'shell', arguments: { action: 'exec', 
       hostId: 'host', command: 'python3 -m http.server 8080', background: true } }] };
-    if (requests === 2) return { calls: [{ id: 'diagnostic', name: 'run_remote', arguments: { hostId: 'host', command: 'df -h' } }] };
+    if (requests === 2) return { calls: [{ id: 'diagnostic', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'df -h' } }] };
     if (stop && requests === 3) return { calls: [{ id: 'stop', name: 'stop_remote_job', arguments: { hostId: 'host', jobId } }] };
     return { text: stop ? '停止请求已发送，尚未确认退出。' : '临时进程已启动，磁盘已检查；进程是否健康尚未验证。' };
   });

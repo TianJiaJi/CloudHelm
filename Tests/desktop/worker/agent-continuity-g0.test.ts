@@ -13,12 +13,12 @@ async function scenario(first: string, result: (operation: ProposedOperation) =>
   let requests = 0;
   const fixture = await openAiFixture(async (request) => {
     requests++;
-    if (requests === 1) return { calls: [{ id: 'first', name: 'run_remote', arguments: {
+    if (requests === 1) return { calls: [{ id: 'first', name: 'shell', arguments: { action: 'exec', 
       hostId: 'host', command: first, cwd: '/tmp' } }] };
     toolMessages.push(...request.messages.filter((message) => message.role === 'tool').map(fixtureMessageText));
-    if (requests === 2) return { calls: [{ id: 'observe', name: 'run_remote', arguments: {
+    if (requests === 2) return { calls: [{ id: 'observe', name: 'shell', arguments: { action: 'exec', 
       hostId: 'host', command: 'df -h', cwd: '/tmp' } }] };
-    if (requests === 3 && tryWrite) return { calls: [{ id: 'write', name: 'run_remote', arguments: {
+    if (requests === 3 && tryWrite) return { calls: [{ id: 'write', name: 'shell', arguments: { action: 'exec', 
       hostId: 'host', command: 'touch /tmp/g0-other', cwd: '/tmp' } }] };
     return { text: '依据已有事实结束；未重复原变更。' };
   });

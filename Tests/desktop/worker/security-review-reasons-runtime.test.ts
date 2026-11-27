@@ -17,7 +17,7 @@ it('shows the exact uncertainty in a real approval and retains it after rejectio
   const f = await securityWorker(host);
   const model = await openAiFixture(async (request) => request.messages.some((message) => message.role === 'tool')
     ? { text: '用户拒绝，未执行。' }
-    : { calls: [{ id: 'uncertain', name: 'run_remote', arguments: { hostId: host.id, command: 'ss -K' } }] });
+    : { calls: [{ id: 'uncertain', name: 'shell', arguments: { action: 'exec',  hostId: host.id, command: 'ss -K' } }] });
   try {
     const task = f.task('检查网络状态');
     await f.start(task, { provider: 'cloudhelm-custom', modelId: 'fixture', apiKey: 'fixture-only', baseUrl: model.baseUrl });

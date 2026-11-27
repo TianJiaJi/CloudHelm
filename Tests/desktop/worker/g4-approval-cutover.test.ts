@@ -56,7 +56,7 @@ it('approval tokens die across a mid-approval restart; the un-dispatched operati
   try {
     const oldModel = await openAiFixture(async (request) => {
       if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-        return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'docker build .' } }] };
+        return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'docker build .' } }] };
       }
       return { text: '旧审批已拒绝，未执行。' };
     });
@@ -82,7 +82,7 @@ it('approval tokens die across a mid-approval restart; the un-dispatched operati
 
       const newModel = await openAiFixture(async (request) => {
         if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-          return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'rsync ./public host:/srv/public' } }] };
+          return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'rsync ./public host:/srv/public' } }] };
         }
         return { text: '新审批的操作已执行。' };
       });
@@ -118,7 +118,7 @@ it('a negative operation-record ack keeps dispatch at zero and returns the failu
   const f = await securityWorker(hostOf('permissive'));
   const model = await openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-negative-ack' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'touch /tmp/g4-negative-ack' } }] };
     }
     const feedback = fixtureMessageText(request.messages.find((message) => message.tool_call_id === 'run')!);
     expect(feedback).toContain('操作记录未获得持久化确认');
@@ -142,7 +142,7 @@ it('a settled approval dispatches exactly once; repeated decisions are rejected'
   const f = await securityWorker(hostOf('ask'), { autoRejectApproval: false });
   const model = await openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'docker build .' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'docker build .' } }] };
     }
     return { text: '已执行。' };
   });
@@ -171,7 +171,7 @@ it('a host safety update during approval closes the card; the generation check d
   const f = await securityWorker(hostOf('ask'), { autoRejectApproval: false });
   const model = await openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'docker build .' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'docker build .' } }] };
     }
     return { text: '审批已失效，未执行。' };
   });
@@ -203,7 +203,7 @@ it('a sudo authentication challenge does not survive a restart: the fresh worker
   const f = await securityWorker(hostOf('permissive'));
   const model = await openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'sudo docker ps' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'sudo docker ps' } }] };
     }
     return { text: '已完成。' };
   });
@@ -245,7 +245,7 @@ it('an approved approval is still denied when the host policy update lands befor
   const f = await securityWorker(hostOf('ask'), { autoRejectApproval: false });
   const model = await openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'docker build .' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'docker build .' } }] };
     }
     return { text: '审批已失效，未执行。' };
   });
@@ -274,7 +274,7 @@ it('a host safety update that lands first closes the pending approval and reject
   const f = await securityWorker(hostOf('ask'), { autoRejectApproval: false });
   const model = await openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'docker build .' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'docker build .' } }] };
     }
     return { text: '审批已失效，未执行。' };
   });

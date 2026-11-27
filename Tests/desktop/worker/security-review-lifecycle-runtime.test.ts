@@ -17,7 +17,7 @@ it('invalidates a pending approval on policy change and never dispatches a late 
   const f = await securityWorker(host, { autoRejectApproval: false });
   let requests = 0;
   const model = await openAiFixture(async () => ++requests === 1
-    ? { calls: [{ id: 'pending', name: 'run_remote', arguments: { hostId: host.id, command: 'customctl inspect' } }] }
+    ? { calls: [{ id: 'pending', name: 'shell', arguments: { action: 'exec',  hostId: host.id, command: 'customctl inspect' } }] }
     : { text: '原审批失效，不重试。' });
   try {
     const task = f.task('检查状态');

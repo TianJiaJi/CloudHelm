@@ -88,7 +88,7 @@ it('a kill between proposal and either persistence path leaves no durable operat
   const f = await securityWorker(hostOf('permissive'));
   const model = await openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-audit-unpersisted' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'touch /tmp/g4-audit-unpersisted' } }] };
     }
     const feedback = fixtureMessageText(request.messages.find((message) => message.tool_call_id === 'run')!);
     expect(feedback).toContain('操作记录未获得持久化确认');
@@ -128,7 +128,7 @@ it('a kill after the proposal is durable but before the decision recovers it as 
   const model = await openAiFixture(async (request) => {
     requests++;
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'docker build .' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'docker build .' } }] };
     }
     return { text: '旧审批已拒绝，未执行。' };
   });
@@ -170,7 +170,7 @@ it('a kill after the allow decision is durable but before the executor keeps the
   const f = await securityWorker(hostOf('ask'), { autoRejectApproval: false });
   const model = await openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'docker build .' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'docker build .' } }] };
     }
     return { text: '审批后中断，未执行。' };
   });

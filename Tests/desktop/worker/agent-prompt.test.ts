@@ -32,7 +32,7 @@ describe('layered agent guidance', () => {
       'Keep passwords, private keys, tokens or credential-bearing URLs out of reports and chat']) expect(prompt).toContain(boundary);
     for (const rule of ['SafetyGate', 'the backend blocks automatic replays until reconciliation',
       'No verification report submission is required',
-      'run_remote.cwd', 'read_operation_log', 'host recovery card', 'Ask the user only when',
+      'shell exec\'s cwd', 'read_operation_log', 'host recovery card', 'Ask the user only when',
       'Dedicated tools may include documented preflight',
       'execute one focused query per tool call', 'await its result before choosing the next query',
       'Keep sudo probes (sudo -n true, sudo -l, sudo -v) out of the command',

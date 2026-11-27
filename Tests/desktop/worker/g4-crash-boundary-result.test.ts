@@ -46,7 +46,7 @@ it('a late exit after the kill settles on the original operation only: one recor
   const model = await openAiFixture(async (request) => {
     requests++;
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-late-exit' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'touch /tmp/g4-late-exit' } }] };
     }
     return { text: '已完成。' };
   });
@@ -85,7 +85,7 @@ it('a reconciliation interrupted between prepare and commit keeps the lock, and 
   try {
     const model = await openAiFixture(async (request) => {
       if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-        return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-two-step' } }] };
+        return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'touch /tmp/g4-two-step' } }] };
       }
       return { text: '已完成。' };
     });
@@ -108,7 +108,7 @@ it('a reconciliation interrupted between prepare and commit keeps the lock, and 
       await freshWorker.dispatch({ method: 'prepare-operation-risk', operationId, hostId: 'host' }); // Step one releases nothing.
       const writeModel = await openAiFixture(async (request) => {
         if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-          return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-two-step-write' } }] };
+          return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'touch /tmp/g4-two-step-write' } }] };
         }
         return { text: '存在未决操作，写被拒绝。' };
       });
@@ -138,7 +138,7 @@ it('a reconciliation interrupted between prepare and commit keeps the lock, and 
 
       const finalModel = await openAiFixture(async (request) => {
         if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-          return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-two-step-final' } }] };
+          return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'touch /tmp/g4-two-step-final' } }] };
         }
         return { text: '已执行。' };
       });

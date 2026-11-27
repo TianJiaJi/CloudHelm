@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { InteractionCoordinator, TerminalManager } from '@cloudhelm/application';
+import { serviceQuery } from '@cloudhelm/core';
 import type { SshTransport } from '@cloudhelm/adapters';
 import type { InputRequest, RawTerminal } from '@cloudhelm/core';
 import type { TaskView } from '@cloudhelm/contracts';
@@ -8,15 +9,15 @@ import { OperationInputBridge } from '../../../apps/desktop/src/worker/operation
 import { TaskRunner } from './task-runner-fixture.js';
 import { fixtureMessageText, openAiFixture } from './openai-sse-fixture.js';
 
-it.each(['root', 'sudo-password', 'sudo-passwordless', 'su'] as const)('runs a root operation through native Pi tools without session setup (%s)', async (mode) => {
+it.each(['root', 'sudo-password', 'sudo-passwordless', 'su'] as const)('runs a root service operation through native Pi tools without session setup (%s)', async (mode) => {
   const commands: string[] = [], inputs: InputRequest[] = [], modelBodies: string[] = [];
   let requests = 0, attempts = 0;
   const fixture = await openAiFixture(async (request) => {
     modelBodies.push(JSON.stringify(request.messages)); requests++;
-    if (requests === 1 || (mode === 'su' && requests === 2)) return { calls: [{ id: `root-operation-${requests}`, name: 'run_remote', arguments: {
-      hostId: 'host', command: requests === 1 ? 'stat /root/example' : 'stat /root/other', cwd: '/', privilege: 'root' } }] };
+    if (requests === 1 || (mode === 'su' && requests === 2)) return { calls: [{ id: `root-operation-${requests}`, name: 'manage_service', arguments: {
+      hostId: 'host', unit: 'custom.service', action: requests === 1 ? 'inspect' : 'logs', privilege: 'root' } }] };
     expect(fixtureMessageText(request.messages.find((message) => message.tool_call_id === `root-operation-${requests - 1}`)!)).toContain('observed');
-    return { text: '已取得指定路径的元数据；未检查文件正文。' };
+    return { text: '已完成服务状态检查；未做任何变更。' };
   });
   let data = (_text: string) => {}, exit = (_code: number | undefined) => {};
   let authenticate = (_challenge: { id: string; prompt?: string }) => {};
@@ -44,7 +45,7 @@ it.each(['root', 'sudo-password', 'sudo-passwordless', 'su'] as const)('runs a r
   };
   const host: RuntimeHost = { id: 'host', label: 'fixture', address: '192.0.2.1', port: 22, username: mode === 'root' ? 'root' : 'user', auth: 'agent',
     status: 'connected', defaultMode: 'ask', protectedPaths: [], policyRevision: 1 };
-  const task: TaskView = { id: `operation-${mode}`, goal: '读取授权路径元数据，需要时提权', hostIds: ['host'], localScopes: [], status: 'draft',
+  const task: TaskView = { id: `operation-${mode}`, goal: '检查服务状态，需要时提权', hostIds: ['host'], localScopes: [], status: 'draft',
     provider: 'cloudhelm-custom', modelId: 'fixture', requestCount: 0, requestLimit: 100, createdAt: 1, updatedAt: 1 };
   const terminals = new TerminalManager({ data() {}, state() {} });
   const terminalId = terminals.open('host', raw, task.id, '/');
@@ -61,14 +62,15 @@ it.each(['root', 'sudo-password', 'sudo-passwordless', 'su'] as const)('runs a r
     [], terminals, bridge, async () => terminalId, { event() {}, requestApproval, cancelApproval() {}, clearCredentials: () => bridge.clearTask(task.id) }, undefined, privileged);
   try {
     await runner.start(); expect(fixture.errors).toEqual([]); expect(requests).toBe(mode === 'su' ? 3 : 2); expect(task.status).toBe('answered');
+    const query = serviceQuery('custom.service');
     if (mode === 'su') {
-      expect(commands).toEqual(['id -u', expect.stringMatching(/^su .*stat \/root\/example'/su), expect.stringMatching(/^su .*stat \/root\/other'/su)]);
+      expect(commands).toEqual(['id -u', expect.stringMatching(/^su [\s\S]*systemctl show --no-pager [\s\S]*custom\.service'$/u), expect.stringMatching(/^su [\s\S]*journalctl [\s\S]*--unit=custom\.service'$/u)]);
       expect(selectElevation).toHaveBeenCalledOnce();
       expect(requestApproval).toHaveBeenCalledTimes(2);
       expect(inputs.map((entry) => entry.recipient)).toEqual(['su', 'su']);
       expect(new Set(inputs.map((entry) => entry.operationId)).size).toBe(2);
     } else {
-      expect(commands).toEqual(['id -u', mode === 'root' ? 'stat /root/example' : 'sudo -- stat /root/example']);
+      expect(commands).toEqual(['id -u', mode === 'root' ? query : `sudo -- ${query}`]);
       expect(inputs).toHaveLength(mode === 'sudo-password' ? 2 : 0);
     }
     expect(modelBodies.join('')).not.toContain('synthetic-wrong'); expect(modelBodies.join('')).not.toContain('synthetic-correct');

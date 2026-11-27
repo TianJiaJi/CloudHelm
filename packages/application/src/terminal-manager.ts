@@ -47,6 +47,7 @@ export interface TerminalEvents {
 export class TerminalManager implements TerminalLease, OperationExecutor {
   private readonly terminals = new Map<string, TerminalRecord>();
   private readonly listeners = new Map<string, Set<(data: string) => void>>();
+  private readonly authListeners = new Map<string, Set<(challenge: { id: string; prompt?: string }) => void>>();
 
   constructor(private readonly events: TerminalEvents) {}
 
@@ -74,6 +75,12 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
     });
     channel.onExit?.((code) => this.complete(terminal, code));
     channel.onObservationTimeout?.(() => this.expireObservation(terminal));
+    // Fan out the channel's single authentication slot: the pending operation's
+    // credential channel and pure observers (shell runtime, spec v1.3 §5) both
+    // subscribe; answering stays with the operation-bound subscriber.
+    channel.onAuthentication?.((challenge) => {
+      for (const listener of this.authListeners.get(terminal.id) ?? []) listener(challenge);
+    });
     this.events.state(terminal.id, terminal.owner);
     return terminal.id;
   }
@@ -96,9 +103,14 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
   }
 
   subscribeAuthentication(id: string, listener: (challenge: { id: string; prompt?: string }) => void): () => void {
-    const channel = this.require(id).channel;
-    channel.onAuthentication?.(listener);
-    return () => channel.onAuthentication?.(() => {});
+    this.require(id);
+    const set = this.authListeners.get(id) ?? new Set<(challenge: { id: string; prompt?: string }) => void>();
+    set.add(listener);
+    this.authListeners.set(id, set);
+    return () => {
+      set.delete(listener);
+      if (!set.size) this.authListeners.delete(id);
+    };
   }
 
   answerAuthentication(id: string, operationId: string, challengeId: string, answer: string | null): boolean {
@@ -115,6 +127,22 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
   }
 
   hasPending(id: string): boolean { return !!this.terminals.get(id)?.pending; }
+  pendingOperation(id: string): string | undefined { return this.terminals.get(id)?.pending?.operationId; }
+  pendingPid(id: string): number | undefined { return this.terminals.get(id)?.pending?.pid; }
+
+  /** Foreground interrupt for the agent shell tool (spec v1.3 §3.6): delivers
+   * the same \\u0003 the user stop button uses, bound to one pending operation.
+   * Unlike the user stop, ownership is preserved so the job can observe the
+   * real exit code; stopRequested keeps the signal single-shot. */
+  interruptPending(id: string, operationId: string): boolean {
+    const terminal = this.require(id);
+    const pending = terminal.pending;
+    if (!pending || pending.operationId !== operationId || terminal.owner !== 'agent' || pending.stopRequested) return false;
+    pending.stopRequested = true;
+    try { terminal.channel.write('\u0003'); } catch (error) { pending.stopRequested = false; throw error; }
+    return true;
+  }
+
   pendingOperations(taskId: string): string[] {
     return [...this.terminals.values()].flatMap((terminal) => terminal.taskId === taskId && terminal.pending ? [terminal.pending.operationId] : []);
   }
@@ -302,6 +330,7 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
     this.complete(terminal, undefined);
     this.events.state(terminal.id, 'closed');
     this.listeners.delete(terminal.id);
+    this.authListeners.delete(terminal.id);
     this.terminals.delete(terminal.id);
   }
 

@@ -18,7 +18,7 @@ it('recovers an older operation through actual Pi tool calls without probing on 
       expect(result.operations).toHaveLength(1);
       expect(result.operations[0]).toMatchObject({ operationId: 'old-port', binding: 'historical-connection',
         action: { preview: 'ufw allow 8080/tcp' }, observation: { status: 'succeeded' }, currentState: 'not-established-by-history' });
-      return { calls: [{ id: 'observe', name: 'run_remote', arguments: { hostId: 'host', command: 'id -u' } }] };
+      return { calls: [{ id: 'observe', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'id -u' } }] };
     }
     expect(requests).toBe(3);
     return { text: '之前开放过8080端口；这是历史记录，不证明现在仍然开放。本次仅查询了当前登录UID，没有重复修改。' };

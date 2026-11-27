@@ -33,8 +33,8 @@ it('keeps real input and answered clarification in review, then restores the per
     if (count === 1) return { calls: [{ id: 'question', name: 'ask_user', arguments: { questions: [
       { id: 'environment', prompt: '选择部署环境', options: [{ value: 'test', label: '测试环境' }, { value: 'prod', label: '生产环境' }] }
     ] } }] };
-    if (count === 2 || count === 5) return { calls: [{ id: `operation-${count}`, name: 'run_remote',
-      arguments: { hostId: 'host', command: "bash -c 'touch /srv/test/config'" } }] };
+    if (count === 2 || count === 5) return { calls: [{ id: `operation-${count}`, name: 'shell',
+      arguments: { action: 'exec', hostId: 'host', command: "bash -c 'touch /srv/test/config'" } }] };
     return { text: '遵守当前限制；没有执行实际远端写入。' };
   });
   const task: TaskView = { id: 'intent-task', goal: '部署应用', hostIds: ['host'], localScopes: [], provider: 'cloudhelm-custom',

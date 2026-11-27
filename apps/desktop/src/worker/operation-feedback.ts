@@ -27,9 +27,14 @@ function guidance(result: OperationResult, readOnly?: boolean): string {
   return result.status === 'failed' && result.effects === 'none'
     ? 'This operation had no effects. Check the cause and, if useful, retry once with a corrected bounded command; do not repeat the same failing command unchanged.' : '';
 }
+/** Sudo password-retry noise from the private authentication region: stripped
+ * when authentication succeeded so it cannot be misread as command failure. */
+export function stripSudoRetryNoise(value: string): string {
+  return value.replace(/(?:^|\r?\n)Sorry, try again\.\r?(?=\n|$)/gu, '');
+}
 function output(result: OperationResult) {
   return feedbackTail(result.authentication === 'succeeded'
-    ? result.stdoutTail.replace(/(?:^|\r?\n)Sorry, try again\.\r?(?=\n|$)/gu, '') : result.stdoutTail, 40 * 1024);
+    ? stripSudoRetryNoise(result.stdoutTail) : result.stdoutTail, 40 * 1024);
 }
 export function operationFeedbackDetails(result: OperationResult, readOnly?: boolean) {
   return { ...operationOutcome(result), operationId: result.operationId, status: result.status, readOnly: readOnly ?? 'unclassified',

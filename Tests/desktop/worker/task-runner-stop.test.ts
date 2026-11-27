@@ -18,10 +18,10 @@ describe('backend enforcement of stopped remote work', () => {
         if (requests === 2) return { text: '操作未获批准，没有执行替代操作。' };
         if (requests > 1) throw new Error('Unexpected additional model request');
         return { calls: [
-          { id: 'first', name: 'run_remote', arguments: { hostId: 'fixture', command: cause === 'credential-command'
+          { id: 'first', name: 'shell', arguments: { action: 'exec',  hostId: 'fixture', command: cause === 'credential-command'
             ? 'sudo -S cat /root/test/test' : 'python3 -c "print(1)"' } },
           // Another reviewed command in the same batch must be stopped as well.
-          { id: 'fallback', name: 'run_remote', arguments: { hostId: 'fixture', command: 'sudo cat /root/test/test' } }
+          { id: 'fallback', name: 'shell', arguments: { action: 'exec',  hostId: 'fixture', command: 'sudo cat /root/test/test' } }
         ] };
       });
       const host: RuntimeHost = { id: 'fixture', label: '测试', address: '192.0.2.1', port: 22, username: 'ubuntu',

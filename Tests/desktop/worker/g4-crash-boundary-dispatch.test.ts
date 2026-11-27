@@ -56,7 +56,7 @@ it('a kill after the transport handover is observed keeps the write lock across 
   try {
     const model = await openAiFixture(async (request) => {
       if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-        return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-handover-crash' } }] };
+        return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'touch /tmp/g4-handover-crash' } }] };
       }
       return { text: '已完成。' };
     });
@@ -84,7 +84,7 @@ it('a kill after the transport handover is observed keeps the write lock across 
 
       const queryModel = await openAiFixture(async (request) => {
         if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-          return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'df -h' } }] };
+          return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'df -h' } }] };
         }
         return { text: '磁盘已检查。' };
       });
@@ -105,7 +105,7 @@ it('a kill after the transport handover is observed keeps the write lock across 
 
       const writeModel = await openAiFixture(async (request) => {
         if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-          return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-handover-released' } }] };
+          return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'touch /tmp/g4-handover-released' } }] };
         }
         return { text: '已执行。' };
       });
@@ -135,7 +135,7 @@ it('a kill during a pending approval and clarification expires both in-memory st
   const f = await securityWorker(hostOf('ask'), { autoRejectApproval: false });
   const model = await openAiFixture(async (request) => {
     if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-      return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'docker build .' } }] };
+      return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'docker build .' } }] };
     }
     return { text: '旧审批已拒绝，未执行。' };
   });
@@ -184,7 +184,7 @@ it('a worker rebuild after an unknown outcome restores the lock idempotently; wr
   try {
     const model = await openAiFixture(async (request) => {
       if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-        return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-rebuild-unknown' } }] };
+        return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'touch /tmp/g4-rebuild-unknown' } }] };
       }
       return { text: '结果未知，已暂停。' };
     });
@@ -213,7 +213,7 @@ it('a worker rebuild after an unknown outcome restores the lock idempotently; wr
 
       const writeModel = await openAiFixture(async (request) => {
         if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-          return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /tmp/g4-rebuild-write' } }] };
+          return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'touch /tmp/g4-rebuild-write' } }] };
         }
         return { text: '存在未决操作，写被拒绝。' };
       });
@@ -225,7 +225,7 @@ it('a worker rebuild after an unknown outcome restores the lock idempotently; wr
 
       const queryModel = await openAiFixture(async (request) => {
         if (request.messages.every((message) => message.tool_call_id !== 'run')) {
-          return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'df -h' } }] };
+          return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'df -h' } }] };
         }
         return { text: '磁盘已检查。' };
       });
