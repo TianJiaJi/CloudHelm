@@ -1,8 +1,11 @@
 .codeBlock { position: relative; margin: 12px 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--assistant-code-radius, 9px); background: var(--canvas); }
 .codeHeader { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 32px; padding: 5px 10px; border-bottom: 1px solid var(--border); font-size: 10px; color: var(--muted); }
-.codeHeaderActions { display: flex; align-items: center; gap: 2px; }
+.language { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px Consolas, monospace; }
+.language small { color: var(--muted); margin-inline-start: 6px; }
+.codeHeaderActions { display: flex; flex: none; align-items: center; gap: 2px; }
 .codeHeader button { padding: 3px 6px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
-.codeHeader button:hover { color: var(--text); background: var(--raised); }
+.codeHeader button:disabled { opacity: .5; cursor: default; }
+.codeHeader button:hover:not(:disabled) { color: var(--text); background: var(--raised); }
 .codeHeader button[aria-pressed=true] { color: var(--text); background: var(--raised); }
 .codeHeader button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .codePre { margin: 0; padding: 12px; max-height: 320px; overflow: auto; scrollbar-width: thin; white-space: pre; word-break: normal; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px; line-height: 1.65; }

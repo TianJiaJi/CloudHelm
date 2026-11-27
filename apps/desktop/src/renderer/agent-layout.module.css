@@ -8,11 +8,9 @@
 .topbar > button[aria-pressed='true'] { background: var(--raised); color: var(--text); }
 .crumb { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; color: var(--muted); font-size: 12px; }
 .crumb > svg { color: var(--faint); flex: none; }
-.crumb > span { flex: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.crumb > span { flex: 0 1 auto; max-width: 42%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .crumb > strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); font-weight: 550; }
 .stream { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.stream > * { width: 100%; max-width: 760px; margin-inline: auto; }
 .topbarPill { flex: none; }
 .topbarMeta { flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.topbarSeg { flex: none; }
 .loading { display: grid; place-items: center; flex: 1; color: var(--muted); font-size: 12px; }

@@ -5,7 +5,7 @@ import { TerminalManager } from '../../packages/application/src/terminal-manager
 
 class FakeTerminal implements RawTerminal {
   writes: string[] = [];
-  private data?: (text: string) => void;
+  private data?: (text: string, mode?: 'pipe') => void;
   private closed?: () => void;
   private exited?: (code: number | undefined) => void;
   private started?: (event: { pid: number }) => void;
@@ -21,9 +21,9 @@ class FakeTerminal implements RawTerminal {
   write(text: string): void { this.writes.push(text); }
   resize(): void {}
   close(): void { this.closed?.(); }
-  onData(listener: (text: string) => void): void { this.data = listener; }
+  onData(listener: NonNullable<FakeTerminal['data']>): void { this.data = listener; }
   onClose(listener: () => void): void { this.closed = listener; }
-  emit(text: string): void { this.data?.(text); }
+  emit(text: string, mode?: 'pipe'): void { this.data?.(text, mode); }
 }
 
 function operation(id: string, generation: number): ProposedOperation {
@@ -73,6 +73,20 @@ describe('real PTY ownership', () => {
       { isAuthorized: () => authorized, onProcessStarted: observed });
     channel.start(42); channel.start(43); expect(observed).not.toHaveBeenCalled();
     channel.complete(); await result;
+  });
+
+  it('propagates the pipe format but leaves captured and subscribed output unchanged', async () => {
+    const channel = new FakeTerminal(), data = vi.fn(), subscriber = vi.fn();
+    const manager = new TerminalManager({ data, state() {} });
+    const id = manager.open('host', channel, 'task');
+    manager.subscribeData(id, subscriber);
+    const proposed = operation('capture-pipe', manager.currentGeneration(id)); proposed.scope.terminalId = id;
+    const pending = manager.execute(proposed, operationFingerprint(proposed));
+    channel.emit('first\nsecond\n', 'pipe');
+    channel.complete();
+    expect(data).toHaveBeenLastCalledWith(id, 'first\nsecond\n', proposed.id, 'pipe');
+    expect(subscriber).toHaveBeenCalledExactlyOnceWith('first\nsecond\n');
+    expect((await pending).stdoutTail).toBe('first\nsecond\n');
   });
 
   // Cross the capture-tail budget with bounded lines, not the secret redactor's line limit.

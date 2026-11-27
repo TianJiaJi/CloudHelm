@@ -126,8 +126,8 @@ it('reassembles seeded arbitrary SSE chunk splits byte-exactly through the real 
   const session = await createConversationSession(options); cleanup.push(() => session.dispose());
   await session.prompt('开始检查');
   await vi.waitFor(() => expect(events.some((event) => event.type === 'text-progress' && event.value?.text === sample)).toBe(true), { timeout: 15_000 });
-  // The transcript projection intentionally trims the persisted body; streamed emissions stay byte-exact.
-  expect(events.filter((event) => event.type === 'text' && event.value.role === 'agent').at(-1)).toMatchObject({ value: { text: sample.trim() } });
+  // Live and persisted projections keep the same Markdown source, including trailing CRLF.
+  expect(events.filter((event) => event.type === 'text' && event.value.role === 'agent').at(-1)).toMatchObject({ value: { text: sample } });
   expect(events.filter((event) => event.type === 'text-progress').at(-1)).toEqual({ type: 'text-progress', value: null });
   for (const event of events) {
     if (event.type === 'text-progress' && event.value) expect(sample.startsWith(event.value.text)).toBe(true);
@@ -149,7 +149,7 @@ it('survives adversarial splits across CRLF, surrogate pairs and fence boundarie
   const session = await createConversationSession(options); cleanup.push(() => session.dispose());
   await session.prompt('开始检查');
   await vi.waitFor(() => expect(events.some((event) => event.type === 'text-progress' && event.value?.text === text)).toBe(true), { timeout: 15_000 });
-  expect(events.filter((event) => event.type === 'text' && event.value.role === 'agent').at(-1)).toMatchObject({ value: { text: text.trim() } });
+  expect(events.filter((event) => event.type === 'text' && event.value.role === 'agent').at(-1)).toMatchObject({ value: { text } });
   expect(events.filter((event) => event.type === 'text-progress').at(-1)).toEqual({ type: 'text-progress', value: null });
   for (const event of events) {
     if (event.type === 'text-progress' && event.value) expect(text.startsWith(event.value.text)).toBe(true);

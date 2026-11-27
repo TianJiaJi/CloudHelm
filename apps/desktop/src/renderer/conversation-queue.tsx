@@ -26,10 +26,15 @@ export function ConversationQueue({ inputs, report }: { inputs: ConversationInpu
     {input.status === 'delivered' && <small>投递回执不代表模型已经处理完成。</small>}
     {input.status === 'queued' && <div className={styles.actions}><button type="button" disabled={busy.includes(input.id)} onClick={() => void cancel(input)}>{busy.includes(input.id) ? '取消确认中…' : '取消此消息'}</button></div>}
   </div>;
-  return <section className={styles.panel} aria-label="消息队列">
-    <strong>消息队列</strong><p className={styles.note}>入队不改变当前意图；实际投递由后端确认。发送排队消息不会停止执行；暂停／停止后未投递消息以取消回执为准。</p>
+  const waiting = active.filter((item) => item.status === 'queued' || item.status === 'delivering').length;
+  const issues = active.length - waiting;
+  return <section className={styles.queue} aria-label="消息队列">
+    <details>
+    <summary>{waiting ? `消息队列 · ${waiting} 条待投递` : '消息回执'}{issues > 0 ? ` · ${issues} 条未送达` : ''}</summary>
+    <p className={styles.note}>入队不改变当前意图；实际投递及撤回结果以后端回执为准。</p>
     {active.slice(-64).map(row)}
     {active.length > 64 && <p>另有 {active.length - 64} 条早期回执未显示。</p>}
     {!!ended.length && <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}><summary>已投递／取消回执 · 最近 {ended.length} 条</summary>{expanded && ended.map(row)}</details>}
+    </details>
   </section>;
 }

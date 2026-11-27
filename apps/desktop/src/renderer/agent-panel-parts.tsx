@@ -4,12 +4,12 @@ import { useId, useState } from 'react';
 import { MenuItem, MenuSurface, Pill } from './ui/index.js';
 import { useMenuAnchor } from './composer-controls.js';
 import { useUi } from './store.js';
-import { Icon, statusLabel } from './ui-helpers.js';
+import { Icon } from './ui-helpers.js';
 import { OperationCard } from './workspace-pages.js';
 import styles from './agent-panel.module.css';
 
 export function AssistantIdentity(): React.JSX.Element {
-  return <div className={styles.identity}><span className={styles.identityIcon}><Icon name="terminal" size={12} /></span><strong>CloudHelm</strong><span className={styles.identityHint}>AI 助手</span></div>;
+  return <div className={styles.identity}><span className={styles.identityIcon}><Icon name="sparkles" size={13} /></span><strong>CloudHelm</strong></div>;
 }
 
 export function AgentPanelHeader({ snapshot, conversation, hostId }: {
@@ -88,8 +88,4 @@ export function AgentPlan({ steps, operations = [] }: { steps: PlanStep[]; opera
       <span className={styles.stepMark} aria-label={step.status === 'done' ? '步骤已处理' : step.status === 'running' ? '进行中' : step.status === 'blocked' ? '受阻' : '待执行'}>{step.status === 'blocked' ? '!' : index + 1}</span><span className={styles.stepTitle}>{step.title}</span>
     </li>)}</ol>
   </section>;
-}
-
-export function ActivityLabel({ task }: { task: TaskView }): React.JSX.Element {
-  return <span className={styles.taskStatus} data-state={task.status}>{statusLabel[task.status]}</span>;
 }

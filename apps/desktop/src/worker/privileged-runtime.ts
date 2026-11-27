@@ -14,7 +14,7 @@ import { SudoSessionCredentials } from './privileged-sudo-credentials.js';
 
 class DeferredTerminal implements RawTerminal {
   target?: RawTerminal;
-  private data = (_value: string) => {};
+  private data = (_value: string, _mode?: 'pipe') => {};
   private display = (_value: string) => {};
   private failure = (_failure: ExecutionFailureFact) => {};
   private exit = (_value: number | undefined) => {};
@@ -29,7 +29,7 @@ class DeferredTerminal implements RawTerminal {
     target.onProcessStarted?.(this.started);
     target.onExecutionFailure?.(this.failure); target.onExit?.(this.exit); target.onAuthentication?.(this.authentication); target.onClose(() => this.finishClose());
   }
-  onData(listener: (value: string) => void): void { this.data = listener; }
+  onData(listener: typeof this.data): void { this.data = listener; }
   onDisplay(listener: (value: string) => void): void { this.display = listener; }
   onExecutionFailure(listener: typeof this.failure): void { this.failure = listener; }
   onExit(listener: (value: number | undefined) => void): void { this.exit = listener; }

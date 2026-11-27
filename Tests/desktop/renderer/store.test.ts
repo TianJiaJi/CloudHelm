@@ -74,6 +74,15 @@ describe('SSH workspace projection', () => {
     useUi.getState().selectTab('a-ssh');
     expect(useUi.getState().selectedConversationId).toBe('a-new');
   });
+  it('normalizes only pipe output for display, including split CRLF and mixed PTY on the same tab', () => {
+    const terminalId = 'a-ssh';
+    const chunks = ['文件系统\n', 'devtmpfs\r', '\n/dev\n\u001b[32m状态\u001b[0m\r进度\n'];
+    for (const data of chunks) useUi.getState().applyEvent({ type: 'terminal-data', terminalId, data, mode: 'pipe' });
+    useUi.getState().applyEvent({ type: 'terminal-data', terminalId, data: 'PTY\n列不重置' });
+    useUi.getState().setSnapshot(snapshot());
+    expect(useUi.getState().terminals[terminalId]?.buffer)
+      .toBe('文件系统\r\ndevtmpfs\r\n/dev\r\n\u001b[32m状态\u001b[0m\r进度\r\nPTY\n列不重置');
+  });
   it('tracks a monotonically increasing output position after the memory buffer is full', () => {
     useUi.getState().applyEvent({ type: 'terminal-data', terminalId: 'a-ssh', data: 'x'.repeat(100_000) });
     useUi.getState().applyEvent({ type: 'terminal-data', terminalId: 'a-ssh', data: 'new output' });

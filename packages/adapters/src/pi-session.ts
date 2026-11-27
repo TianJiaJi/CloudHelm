@@ -268,8 +268,10 @@ class PiConversationSession implements ConversationSession {
           if (attempt) options.event({ type: 'response', attempt, status: message.stopReason,
             error: message.stopReason === 'error' || message.stopReason === 'aborted' ? message.errorMessage : undefined });
         }
-        this.project();
-        if (event.message.role === 'assistant') { this.reasoningStream.clear(); this.textStream.clear(); }
+        if (event.message.role === 'assistant') {
+          this.project({ message: event.message, streamId: this.textStream.flush() });
+          this.reasoningStream.clear(); this.textStream.clear();
+        } else this.project();
       }
       if (event.type === 'agent_end' && !this.failure) await this.prepareModel();
       if (event.type === 'turn_end') { options.event({ type: 'turn-end' }); this.publishUsage(); }
@@ -470,15 +472,16 @@ class PiConversationSession implements ConversationSession {
     } finally { void this.cleanupDirectory(); }
   }
 
-  project(): void {
+  project(ending?: { message: object; streamId?: string }): void {
     for (const entry of this.session.sessionManager.getBranch()) {
       if (this.projected.has(entry.id)) continue;
       if (entry.type === 'custom_message' && entry.customType === queuedInputType) {
         this.projected.add(entry.id);
-        const details = entry.details as { document?: MessageDocument };
+        const details = entry.details as { document?: MessageDocument; kind?: unknown };
         const text = typeof entry.content === 'string' ? entry.content : entry.content.filter((part) => part.type === 'text').map((part) => part.text).join('');
         this.options.event({ type: 'text', value: { entryId: entry.id, role: 'user', source: 'input', text,
-          document: details?.document, createdAt: Date.parse(entry.timestamp) } });
+          document: details?.document, inputMode: details?.kind === 'steer' || details?.kind === 'followUp' ? details.kind : undefined,
+          createdAt: Date.parse(entry.timestamp) } });
         continue;
       }
       if (entry.type !== 'message') continue;
@@ -499,9 +502,11 @@ class PiConversationSession implements ConversationSession {
       }
       const document = this.documents.get(entry.id);
       const text = typeof message.content === 'string' ? message.content
-        : message.content.filter((part) => part.type === 'text').map((part) => part.text).join('').trim();
+        : message.content.filter((part) => part.type === 'text').map((part) => part.text).join('');
       const reasoning = message.role === 'assistant' ? reasoningView(message) : undefined;
-      if (text || reasoning) this.options.event({ type: 'text', value: { entryId: entry.id, reasoning, document,
+      const responseStatus = message.role === 'assistant' && ['aborted', 'error', 'length'].includes(message.stopReason) ? 'interrupted' : undefined;
+      if (text.trim() || reasoning) this.options.event({ type: 'text', value: { entryId: entry.id, reasoning, document,
+        streamId: ending?.message === message ? ending?.streamId : undefined, responseStatus,
         role: message.role === 'assistant' ? 'agent' : 'user', source: message.role === 'assistant' ? 'assistant' : 'input', text: document ? document.parts.map((part) => part.type === 'text' ? part.text : part.reference.kind === 'terminal' ? '[Terminal]' : '[粘贴文本]').join('') : text, createdAt: message.timestamp,
         model: message.role === 'assistant' ? { provider: message.provider, modelId: message.model } : undefined } });
     }

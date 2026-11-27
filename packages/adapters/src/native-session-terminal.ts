@@ -32,7 +32,7 @@ export class NativeSessionTerminal implements RawTerminal {
   private closed = false;
   private busy = false;
   private abort?: AbortController;
-  private data = (_text: string) => {};
+  private data = (_text: string, _mode?: 'pipe') => {};
   private failure = (_failure: ExecutionFailureFact) => {};
   private exited = (_code: number | undefined) => {};
   private closedListener = () => {};
@@ -42,7 +42,7 @@ export class NativeSessionTerminal implements RawTerminal {
     this.generation = ssh.connectionGeneration(hostId);
   }
 
-  onData(listener: (text: string) => void): void { this.data = listener; }
+  onData(listener: typeof this.data): void { this.data = listener; }
   onExecutionFailure(listener: typeof this.failure): void { this.failure = listener; }
   onExit(listener: (code: number | undefined) => void): void { this.exited = listener; }
   onClose(listener: () => void): void { this.closedListener = listener; }
@@ -99,7 +99,7 @@ export class NativeSessionTerminal implements RawTerminal {
         : undefined;
       const emit = (decoder: StringDecoder, chunk: Buffer) => {
         const text = decoder.write(chunk);
-        if (text) this.data(text);
+        if (text) this.data(text, 'pipe');
       };
       let authRejected = false;
       let stderrText = '';
@@ -130,7 +130,7 @@ export class NativeSessionTerminal implements RawTerminal {
             },
             claimStart: claimHook },
           controller.signal);
-        for (const decoder of [stdout, stderr]) { const tail = decoder.end(); if (tail) this.data(tail); }
+        for (const decoder of [stdout, stderr]) { const tail = decoder.end(); if (tail) this.data(tail, 'pipe'); }
         const suspectedAuthenticationFailure = !!this.sudo && (authRejected
           || /incorrect password attempt|no correct password|authentication failure/iu.test(stderrText));
         // Invalidate cached credentials defensively, but stderr may belong to

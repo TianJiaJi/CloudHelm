@@ -80,7 +80,7 @@ export class WorkerServer {
     this.terminal = new TerminalManager({
       command: (terminalId, generation, event) => this.post({ event: { type: 'terminal-command', terminalId, generation, ...event } }),
       cwd: (terminalId, directory) => this.post({ event: { type: 'terminal-cwd', terminalId, directory, updatedAt: Date.now() } }),
-      data: (terminalId, data, operationId) => this.post({ event: { type: 'terminal-data', terminalId, data, operationId } }),
+      data: (terminalId, data, operationId, mode) => this.post({ event: { type: 'terminal-data', terminalId, data, operationId, ...(mode ? { mode } : {}) } }),
       completed: (result) => {
         const hostId = result.logRef ? this.terminal.hostOf(result.logRef) : undefined;
         if (hostId) this.executor?.observe(hostId, result);

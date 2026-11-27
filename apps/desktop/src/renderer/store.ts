@@ -115,7 +115,12 @@ export const useUi = create<UiState>((set) => ({
     if (event.type === 'terminal-data') {
       const tab = state.terminals[event.terminalId];
       if (!tab) return {};
-      const joined = tab.buffer + event.data;
+      // xterm's LF preserves the cursor column. Only pipe output needs a display CR,
+      // and a CRLF split between events must not get a second one. Keep PTY bytes intact.
+      const start = event.data.startsWith('\n') && tab.buffer.endsWith('\r') ? 1 : 0;
+      const data = event.mode === 'pipe'
+        ? event.data.slice(0, start) + event.data.slice(start).replace(/(?<!\r)\n/gu, '\r\n') : event.data;
+      const joined = tab.buffer + data;
       const dropped = Math.max(0, joined.length - 100_000);
       return { terminals: { ...state.terminals, [tab.id]: { ...tab, buffer: joined.slice(dropped), offset: tab.offset + dropped } } };
     }
@@ -157,6 +162,12 @@ export const useUi = create<UiState>((set) => ({
       if (index >= 0) messages[index] = { ...messages[index]!, ...event };
       else if (messages.some((message) => message.taskId === event.taskId && message.createdAt === event.createdAt && message.role === event.role && message.text === event.text)) return {};
       else messages.push(event);
+      const progress = state.snapshot.textProgress?.[event.taskId];
+      if (progress && (progress.id === event.streamId || event.role === 'user' && progress.status === 'interrupted')) {
+        const textProgress = { ...state.snapshot.textProgress };
+        delete textProgress[event.taskId];
+        return { snapshot: { ...state.snapshot, messages, textProgress } };
+      }
       return { snapshot: { ...state.snapshot, messages } };
     }
     return {};

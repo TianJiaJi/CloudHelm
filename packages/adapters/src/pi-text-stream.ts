@@ -17,11 +17,16 @@ export class PiTextStream {
       if (this.current) this.emit(this.current);
     }, 60);
   }
+  flush(): string | undefined {
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer); this.timer = undefined;
+      if (this.current) this.emit(this.current);
+    }
+    return this.current?.id;
+  }
   clear(): void {
-    const unflushed = this.timer !== undefined;
-    clearTimeout(this.timer); this.timer = undefined;
-    const current = this.current; this.current = undefined;
-    if (unflushed && current) this.emit(current);
-    if (current) this.emit(null);
+    const id = this.flush();
+    this.current = undefined;
+    if (id) this.emit(null);
   }
 }

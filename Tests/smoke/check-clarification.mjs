@@ -43,7 +43,8 @@ export async function checkClarification(page, screenshot) {
   await card.getByRole('alert').waitFor();
   assert.equal(await card.getByRole('textbox').inputValue(), '先部署到预发布环境');
   await card.getByRole('button', { name: '提交并继续' }).dblclick();
-  await card.getByText('已回答', { exact: true }).waitFor();
+  await page.getByRole('status').filter({ hasText: '已收到补充信息' }).waitFor();
+  assert.equal(await card.count(), 0, 'An answered question no longer occupies the action dock');
   const submitted = await page.evaluate(() => window.fixture.calls.filter((call) => call.kind === 'clarification'));
   assert.equal(submitted.length, 2, 'One failed attempt plus one successful attempt; double click cannot submit twice');
   assert.deepEqual(submitted[1].answers, [{ id: 'environment', value: '先部署到预发布环境', custom: true }]);
@@ -56,14 +57,14 @@ export async function checkClarification(page, screenshot) {
   await page.emulateMedia({ colorScheme: 'light' });
   await screenshot('clarification-light.png');
   await card.getByRole('button', { name: '停止本轮' }).click();
-  await card.getByText('已停止', { exact: true }).waitFor();
+  await page.getByRole('status').filter({ hasText: '已停止本轮澄清' }).waitFor();
   assert.equal(await composer.isDisabled(), false);
   await page.evaluate(() => {
     const snapshot = window.fixture.clarificationSnapshot;
     snapshot.clarifications[0].status = 'expired';
     window.fixture.inject({ type: 'snapshot', value: snapshot });
   });
-  await card.getByText('已失效', { exact: true }).waitFor();
+  await page.getByRole('status').filter({ hasText: '澄清已失效' }).waitFor();
   assert.equal(await card.getByRole('button', { name: '提交并继续' }).count(), 0);
   await page.emulateMedia({ colorScheme: 'dark' });
 }

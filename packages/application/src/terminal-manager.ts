@@ -37,7 +37,7 @@ interface TerminalRecord {
 export interface TerminalEvents {
   cwd?(terminalId: string, directory: string): void;
   command?(terminalId: string, generation: number, event: { phase: 'start' | 'end' | 'unavailable'; command?: string; exitCode?: number }): void;
-  data(terminalId: string, data: string, operationId?: string): void;
+  data(terminalId: string, data: string, operationId?: string, mode?: 'pipe'): void;
   completed?(result: OperationResult): void;
   processStarted?(terminalId: string, operationId: string, generation: number, pid: number): void;
   state(terminalId: string, owner: Owner): void;
@@ -61,7 +61,7 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
       if (terminal.owner !== 'human' || terminal.taskId || !directory.startsWith('/') || directory.length > 4096 || /[\u0000-\u001f\u007f]/u.test(directory)) return;
       terminal.home = directory; this.events.cwd?.(terminal.id, directory);
     });
-    channel.onData((data) => this.receive(terminal, data));
+    channel.onData((data, mode) => this.receive(terminal, data, mode));
     channel.onDisplay?.((data) => this.events.data(terminal.id, data));
     channel.onClose(() => this.closeRecord(terminal));
     channel.onExecutionFailure?.((failure) => { if (terminal.pending) terminal.pending.failure = failure; });
@@ -285,9 +285,10 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
     });
   }
 
-  private receive(terminal: TerminalRecord, data: string): void {
+  private receive(terminal: TerminalRecord, data: string, mode?: 'pipe'): void {
     const pending = terminal.pending;
-    this.events.data(terminal.id, data, pending?.operationId);
+    if (mode) this.events.data(terminal.id, data, pending?.operationId, mode);
+    else this.events.data(terminal.id, data, pending?.operationId);
     pending?.capture.push(data);
     for (const listener of this.listeners.get(terminal.id) ?? []) listener(data);
   }

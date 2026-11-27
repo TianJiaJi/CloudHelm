@@ -34,7 +34,7 @@ it('routes reviewed foreground commands through native SSH with no Python or SFT
   expect(f.runNativeExec).toHaveBeenCalledWith('host', { command: 'id -u', cwd: '/', envPath: '/usr/bin/env', shellPath: '/bin/sh' }, expect.any(Function), expect.any(Object), expect.any(AbortSignal));
   expect(f.exited).toHaveBeenCalledExactlyOnceWith(0);
   expect(f.failure).toHaveBeenCalledExactlyOnceWith({ handoff: 'handed-off', businessStart: 'started' });
-  expect(f.output).toHaveBeenCalledWith('uid=1000\n');
+  expect(f.output).toHaveBeenCalledWith('uid=1000\n', 'pipe');
   expect(f.prepareCommandProgram).not.toHaveBeenCalled(); expect(f.openPipe).not.toHaveBeenCalled();
 });
 

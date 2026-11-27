@@ -647,13 +647,19 @@ export class AppState {
         const existing = event.entryId ? this.messages.find((message) => message.taskId === event.taskId && message.entryId === event.entryId) : undefined;
         const source = event.source ?? existing?.source;
         const clarificationToolCallId = event.clarificationToolCallId ?? existing?.clarificationToolCallId;
+        const streamId = event.streamId ?? existing?.streamId;
+        const inputMode = event.inputMode ?? existing?.inputMode;
+        const responseStatus = event.responseStatus ?? existing?.responseStatus;
         if (existing && (!event.reasoning || JSON.stringify(existing.reasoning) === JSON.stringify(event.reasoning))
-          && existing.source === source && existing.clarificationToolCallId === clarificationToolCallId) return;
+          && existing.source === source && existing.clarificationToolCallId === clarificationToolCallId
+          && existing.streamId === streamId && existing.responseStatus === responseStatus && existing.inputMode === inputMode) return;
         const message = { document: event.document ?? existing?.document, entryId: event.entryId, taskId: event.taskId,
-          role: event.role, source, clarificationToolCallId, text: event.text, reasoning: event.reasoning ?? existing?.reasoning,
+          role: event.role, source, clarificationToolCallId, inputMode, streamId, responseStatus, text: event.text, reasoning: event.reasoning ?? existing?.reasoning,
           createdAt: event.createdAt, model: event.model, interruption: event.interruption };
         if (existing) Object.assign(existing, message); else this.messages.push(message);
-        if (event.role === 'agent') { delete this.reasoningProgress[event.taskId]; delete this.textProgress[event.taskId]; }
+        if (event.role === 'agent') delete this.reasoningProgress[event.taskId];
+        const progress = this.textProgress[event.taskId];
+        if (progress && (event.streamId === progress.id || event.role === 'user' && progress.status === 'interrupted')) delete this.textProgress[event.taskId];
         this.store.put('messages', event.entryId ? `${event.taskId}:${event.entryId}` : `${event.createdAt}:${randomUUID()}`, message);
         break;
       }
@@ -751,8 +757,8 @@ export class AppState {
     this.agentActivity.runtimeStopped();
     if (!this.closed) this.inputStore.invalidate();
     for (const value of Object.values(this.reasoningProgress)) value.reasoning = { ...value.reasoning, status: 'interrupted' };
-    // Partial streamed text has no interrupted state; only persisted transcript text survives a stop.
-    for (const id of Object.keys(this.textProgress)) delete this.textProgress[id];
+    // Keep observed partial text in this runtime snapshot only, never as a completed transcript entry.
+    for (const [id, value] of Object.entries(this.textProgress)) this.textProgress[id] = { ...value, status: 'interrupted' };
     for (const [id, value] of Object.entries(this.execution)) this.execution[id] = {
       model: 'idle', remote: value.remote === 'idle' ? 'idle' : 'unknown', stopping: false, canStop: false
     };

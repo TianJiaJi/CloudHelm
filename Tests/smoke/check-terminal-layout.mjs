@@ -59,5 +59,41 @@ export async function checkTerminalLayout(page, screenshot) {
     });
   }
   await page.setViewportSize(originalViewport);
-  await page.getByRole('button', { name: '生产服务器 · 人工 · 已绑定', exact: true }).click();
+  await checkPipeDisplay(page, screenshot);
+}
+
+async function checkPipeDisplay(page, screenshot) {
+  const human = page.getByRole('button', { name: '生产服务器 · 人工 · 已绑定', exact: true });
+  const agent = page.getByRole('button', { name: '打开 AI 专用终端', exact: true });
+  const rows = page.locator('.xterm-rows > div');
+  const diskLine = 'devtmpfs     893M     0  893M   0% /dev';
+  const tempLine = 'tmpfs        910M     0  910M   0% /dev/shm';
+  const liveLine = 'tmpfs        910M   11M  899M   2% /run';
+  const waitForRow = async (line) => {
+    await page.waitForFunction((text) => [...document.querySelectorAll('.xterm-rows > div')]
+      .some((row) => row.textContent.replaceAll('\u00a0', ' ').trimEnd() === text), line);
+  };
+  await human.click();
+  await page.evaluate(({ diskLine, tempLine }) => {
+    const emit = (data, mode) => window.fixture.inject({ type: 'terminal-data', terminalId: 'agent1', data, mode });
+    emit('\u001b[2J\u001b[H');
+    emit(`Filesystem   Size  Used Avail Use% Mounted on\n${diskLine}\r`, 'pipe');
+    emit(`\n\u001b[32m${tempLine}\u001b[0m\n`, 'pipe');
+  }, { diskLine, tempLine });
+  await agent.click();
+  await waitForRow(diskLine);
+  await waitForRow(tempLine);
+  await page.evaluate((line) => window.fixture.inject({ type: 'terminal-data', terminalId: 'agent1', mode: 'pipe', data: `${line}\n` }), liveLine);
+  await waitForRow(liveLine);
+  await screenshot('terminal-ai-aligned-output.png');
+  await human.click();
+  await agent.click();
+  await waitForRow(liveLine);
+  // A raw PTY LF intentionally keeps the current cursor column, including
+  // after an AI command used pipe output in the same terminal.
+  await page.evaluate(() => window.fixture.inject({ type: 'terminal-data', terminalId: 'agent1', data: '\u001b[HABCDE\nPTY_MARKER' }));
+  await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('PTY_MARKER'));
+  const seen = await rows.allTextContents();
+  assert.equal(seen.find((row) => row.includes('PTY_MARKER'))?.indexOf('PTY_MARKER'), 5);
+  await human.click();
 }

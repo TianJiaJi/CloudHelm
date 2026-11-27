@@ -146,13 +146,14 @@ export interface ReasoningView {
   kind: 'thinking' | 'summary'; redacted?: boolean;
 }
 export interface ReasoningProgress { id: string; createdAt: number; model: { provider: string; modelId: string }; reasoning: ReasoningView }
-export interface TextProgress { id: string; createdAt: number; model: { provider: string; modelId: string }; text: string }
+export interface TextProgress { id: string; createdAt: number; model: { provider: string; modelId: string }; text: string; status?: 'interrupted' }
 
 export interface ConversationMessage {
   source?: 'input' | 'clarification' | 'assistant';
   clarificationToolCallId?: string;
+  inputMode?: 'steer' | 'followUp';
   document?: import('./message-content.js').MessageDocument;
-  reasoning?: ReasoningView; entryId?: string; interruption?: UserInterruption; taskId: string; role: 'agent' | 'user' | 'system'; text: string; createdAt: number; model?: ModelChoice }
+  reasoning?: ReasoningView; entryId?: string; streamId?: string; responseStatus?: 'interrupted'; interruption?: UserInterruption; taskId: string; role: 'agent' | 'user' | 'system'; text: string; createdAt: number; model?: ModelChoice }
 export interface TerminalViewState { cwd?: string; cwdUpdatedAt?: number; id: string; hostId: string; taskId?: string; state: 'agent' | 'human' | 'suspended' | 'closed'; replacementTerminalId?: string }
 export interface ConversationStart { thinkingLevel?: ThinkingLevel; hostId: string | null; message: string; model?: ModelChoice; localSelectionTokens: string[] }
 export interface LocalScope { path: string; kind: 'file' | 'directory' }
@@ -515,7 +516,7 @@ export type AppEvent =
   | { type: 'logical-context'; taskId: string; value: LogicalHostContext }
   | { type: 'connection-loss'; taskId: string; value: ConnectionLossRecord }
   | { type: 'snapshot'; value: AppSnapshot }
-  | { type: 'terminal-data'; terminalId: string; data: string; operationId?: string }
+  | { type: 'terminal-data'; terminalId: string; data: string; operationId?: string; mode?: 'pipe' }
   | { type: 'terminal-state'; terminalId: string; hostId: string; taskId?: string; state: 'agent' | 'human' | 'suspended' | 'closed' }
   | { type: 'terminal-replaced'; previousTerminalId: string; terminalId: string }
   | ({ type: 'task-message' } & ConversationMessage)

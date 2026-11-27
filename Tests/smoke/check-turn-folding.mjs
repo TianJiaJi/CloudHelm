@@ -49,7 +49,9 @@ export async function checkTurnFolding(page, panel, screenshot) {
   });
   await panel.getByText('第二轮正在处理', { exact: true }).waitFor();
   assert.equal(await process.getAttribute('open'), null, 'A new turn does not reopen previous work');
-  await panel.locator('form').getByRole('region', { name: '执行计划', exact: true }).waitFor();
+  const newProcess = panel.locator('details[class*="turnProcess"]').last();
+  await newProcess.locator(':scope > summary').waitFor();
+  assert.equal(await newProcess.getAttribute('open'), null, 'An active turn starts with a compact process summary');
   await page.evaluate(() => {
     const snapshot = window.fixture.aiPanelSnapshot, task = snapshot.conversations[0];
     task.status = 'answered'; task.plan[0].status = 'done';
@@ -71,6 +73,6 @@ export async function checkTurnFolding(page, panel, screenshot) {
   });
   await panel.getByRole('region', { name: '本次远端写入风险确认', exact: true }).waitFor();
   await panel.getByText('systemctl restart example.service', { exact: true }).first().waitFor();
-  assert.equal(await panel.locator('details[class*="turnProcess"]').count(), 1, 'Unknown outcomes are not hidden by an answered status or done plan');
+  assert.equal(await panel.locator('details[class*="turnProcess"][open]').count(), 0, 'Uncertain operations stay visible without reopening ordinary process');
   assert.equal(await page.evaluate(() => window.fixture.calls.length), callsBefore, 'Expanding history must not send, resume, approve, or replay work');
 }

@@ -34,8 +34,11 @@ export interface SessionText {
   /** Provenance from the native entry, not inferred from its displayed text. */
   source?: 'input' | 'clarification' | 'assistant';
   clarificationToolCallId?: string;
+  inputMode?: 'steer' | 'followUp';
   document?: import('./message-content.js').MessageDocument;
   reasoning?: ReasoningView;
+  streamId?: string;
+  responseStatus?: 'interrupted';
   entryId: string; role: 'user' | 'agent' | 'system'; text: string; createdAt: number;
   model?: { provider: string; modelId: string };
 }

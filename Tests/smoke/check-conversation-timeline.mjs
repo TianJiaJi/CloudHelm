@@ -20,7 +20,9 @@ export async function checkConversationTimeline(page, screenshot) {
     window.fixture.timelineSnapshot = next;
     window.fixture.inject({ type: 'snapshot', value: next });
   });
-  await page.getByRole('status').filter({ hasText: 'AI 正在准备下一步' }).waitFor();
+  const processes = page.locator('details[class*="turnProcess"]');
+  await processes.first().getByText('正在处理', { exact: true }).waitFor();
+  assert.equal(await processes.first().getAttribute('open'), null);
   await page.evaluate(() => {
     const next = structuredClone(window.fixture.timelineSnapshot);
     next.conversations[0].status = 'paused';
@@ -32,7 +34,10 @@ export async function checkConversationTimeline(page, screenshot) {
   });
   const summary = page.locator('article').filter({ hasText: '根分区使用率' });
   await summary.waitFor();
-  assert.equal(await page.getByText('AI 正在准备下一步…', { exact: true }).count(), 0);
+  assert.equal(await processes.first().getByText('正在处理', { exact: true }).count(), 0);
+  assert.equal(await page.getByText('df -h', { exact: true }).count(), 0, 'Raw operations do not compete with the answer until expanded');
+  await processes.first().locator(':scope > summary').click();
+  await processes.first().getByText('我会检查文件系统使用情况。', { exact: true }).waitFor();
   const order = () => page.evaluate(() => {
     const main = document.querySelector('[class*="agentScroll"]');
     return main.innerText;
@@ -52,6 +57,8 @@ export async function checkConversationTimeline(page, screenshot) {
     window.fixture.inject({ type: 'snapshot', value: next });
   });
   await page.getByText('inode 使用率为 3%，目前充足。', { exact: true }).waitFor();
+  await processes.last().locator(':scope > summary').click();
+  await processes.last().getByText('df -i', { exact: true }).waitFor();
   text = await order();
   assert.ok(text.indexOf('根分区使用率') < text.indexOf('再看看 inode'));
   assert.ok(text.indexOf('再看看 inode') < text.indexOf('df -i'));

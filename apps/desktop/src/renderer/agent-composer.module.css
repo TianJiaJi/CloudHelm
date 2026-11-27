@@ -1,9 +1,13 @@
-.composerWrap { flex: none; padding: 8px 12px 10px; min-width: 0; }
-.composer { position: relative; min-width: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--canvas); box-shadow: var(--shadow-1); transition: border-color .15s ease, box-shadow .15s ease; }
+.composerWrap { flex: none; padding: 6px var(--thread-gutter) 10px; min-width: 0; width: min(calc(var(--thread-width) + 2 * var(--thread-gutter)), 100%); margin-inline: auto; }
+.composer { position: relative; min-width: 0; padding: 0; border: 1px solid var(--border-strong); border-radius: 15px; background: var(--raised); box-shadow: var(--shadow-1); transition: border-color .15s ease, box-shadow .15s ease; }
 .composer:focus-within { border-color: color-mix(in srgb, var(--text) 28%, var(--border)); box-shadow: var(--shadow-2); }
 .composer [role=textbox] { box-sizing: border-box; font-size: 13px; min-height: 72px; max-height: 280px; line-height: 20px; padding: 10px 12px 2px; }
 .composer > p { padding-inline: 12px; }
-.composerTools { display: flex; align-items: center; gap: 6px; padding: 6px; min-width: 0; }
+.composerTools { display: flex; align-items: center; gap: 5px; padding: 6px 8px 8px; min-width: 0; }
+.delivery { display: flex; flex-wrap: wrap; gap: 4px; padding: 7px 9px 0; }
+.delivery > button { padding: 4px 8px; border: 1px solid transparent; border-radius: 7px; font-size: 11px; color: var(--muted); }
+.delivery > button[aria-pressed=true] { color: var(--text); border-color: var(--border-strong); background: var(--canvas); }
+.delivery > button:hover:not(:disabled) { color: var(--text); background: var(--canvas); }
 .attachControl { flex: none; }
 .attachControl > button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; color: var(--muted); border-radius: 4px; }
 .attachControl > button:hover { background: var(--accentSoft); color: var(--text); }
@@ -11,7 +15,10 @@
 .modelControls > button[aria-label^="对话模型"] { flex: 1; min-width: 0; max-width: 100%; padding: 4px; font-size: 11px; }
 .modelControls > button[aria-label^="思考强度"] { flex: none; padding: 4px; }
 .configureModel { color: var(--muted) !important; font-size: 11px; padding: 4px; }
-.composer .sendButton { margin-left: auto; width: 24px; height: 24px; flex: none; border-radius: 4px; background: var(--accent) !important; color: var(--panel) !important; padding: 0; }
+.composer .sendButton, .composer .stopButton { width: 28px; height: 28px; flex: none; border-radius: 9px; padding: 0; }
+.composer .sendButton { background: var(--accent) !important; color: var(--accentText) !important; }
+.composer .stopButton { border: 1px solid var(--border-strong); color: var(--text); background: var(--canvas); }
+.composer .stopButton:hover:not(:disabled) { background: var(--dangerBg); color: var(--dangerText); }
 .composer .sendButton:hover:not(:disabled) { filter: brightness(1.12); }
 .composer .sendButton:disabled { background: color-mix(in srgb, var(--text) 16%, var(--canvas)) !important; color: var(--muted) !important; opacity: .75; }
 .attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 0; }
