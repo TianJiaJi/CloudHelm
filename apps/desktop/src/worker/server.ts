@@ -83,6 +83,10 @@ export class WorkerServer {
         taskId: this.terminal.taskOf(terminalId) ?? undefined, hostId: this.terminal.hostOf(terminalId) ?? undefined, ...event } }),
       cwd: (terminalId, directory) => this.post({ event: { type: 'terminal-cwd', terminalId, directory, updatedAt: Date.now() } }),
       data: (terminalId, data, operationId, mode) => this.post({ event: { type: 'terminal-data', terminalId, data, operationId, ...(mode ? { mode } : {}) } }),
+      promptIdentity: (hostId) => {
+        const host = this.hosts.get(hostId);
+        return host ? { user: host.username, host: host.address } : undefined;
+      },
       completed: (result) => {
         const hostId = result.logRef ? this.terminal.hostOf(result.logRef) : undefined;
         if (hostId) this.executor?.observe(hostId, result);
