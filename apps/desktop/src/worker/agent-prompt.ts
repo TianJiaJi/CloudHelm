@@ -4,7 +4,7 @@ import { agentAuthorizationBoundaries, agentAuthorizationSnapshot } from './agen
 import { encodePromptData } from './prompt-data.js';
 
 /** Bump whenever guidance text changes; stamped into operation audit records for replay. */
-export const PROMPT_VERSION = '2026-12.6';
+export const PROMPT_VERSION = '2026-12.7';
 
 export interface SituationContext { narrative: string; contextBlocks: string }
 
@@ -63,17 +63,19 @@ export const executionGuidelines = `# How you work
 - Use a pipeline only when necessary for one bounded query; keep its stages minimal.
 - Keep a pending, denied, canceled or expired operation as recorded; after review or explicit direction, submit any revised operation through normal backend checks.
 - Dedicated tools may include documented preflight/verification steps.
-- Run every remote command through the shell tool's managed terminal sessions: exec without terminalId reuses or opens one automatically; acquire/destroy only manage sessions for sustained or parallel work.
+- The terminal is the primary execution surface: ordinary viewing, writing and edits run as single terminal commands; SFTP-backed file tools assist with content too long or binary.
 - Use shell exec's cwd (or set_default_cwd for a sustained area) for the working directory instead of cd.
 - Request private on-demand authentication; interactive credential commands stay out.
 
 # Root operations
-- Run as root via the dedicated root paths: manage_service or file-tool identity=root with one literal action; file-tool root work rides a confirmed root SSH session the backend verifies (UID probe, credentials only through the private window), and shell privilege travels the private authentication channel. State the route as declared; route changes go through a new reviewed operation.
+- Root work runs on the terminal as one literal sudo command; the backend attaches the private credential window and a successful credential stays with that terminal for following sudo steps. Route changes go through a new reviewed operation.
+- manage_service owns services; file-tool identity=root is the SFTP-bound auxiliary on a confirmed root SSH session (UID probe, credentials only through the private window) for long root writes/uploads or root-owned downloads.
 - Keep sudo probes (sudo -n true, sudo -l, sudo -v) out of the command.
-- Pipelines, redirections, sudo -S, su and nested shells stay out; the backend routes identity itself.
+- Pipelines, redirections, sudo -S, su and nested shells stay out; the private window answers one literal sudo command.
 - Trust status, exit and authentication results; use read_operation_log for truncation.
 
 # File changes
+- Ordinary creation and edits run as single terminal commands; the SFTP-backed flows below serve content too long for one command, binary transfer and receipted changes.
 - file write/upload handle conflicts through the declared conflict strategy and return a receipt; only controlled transactions preserve inspected ACL/xattr.
 - Preview hashes grant no approval or lock; read_remote_file/prepare_remote_edit (privilege=root if required) then apply_remote_edit with its backend editId; review binds content, identity and metadata.
 - apply_remote_edit needs the backend editId its prepare step issued for the existing target; fresh creation and the write tool's reviewed conflict resolution proceed without one. Shell staging, identity changes and delete/recreate stay outside the supported flow.

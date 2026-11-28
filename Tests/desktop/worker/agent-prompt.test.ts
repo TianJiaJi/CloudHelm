@@ -50,7 +50,11 @@ describe('layered agent guidance', () => {
       'Dedicated tools may include documented preflight',
       'execute one focused query per tool call', 'await its result before choosing the next query',
       'Keep sudo probes (sudo -n true, sudo -l, sudo -v) out of the command',
-      'Pipelines, redirections, sudo -S, su and nested shells stay out']) expect(prompt).toContain(rule);
+      'Pipelines, redirections, sudo -S, su and nested shells stay out',
+      'The terminal is the primary execution surface',
+      'Root work runs on the terminal as one literal sudo command',
+      'file-tool identity=root is the SFTP-bound auxiliary',
+      'the SFTP-backed flows below serve content too long for one command']) expect(prompt).toContain(rule);
     expect(prompt).not.toContain('submit_verification');
     expect(prompt).not.toContain('unsupported');
     for (const section of ['# Root operations', '# File changes', '# Execute safely', '# Stops and unknown outcomes', '# Credentials']) expect(prompt).toContain(section);

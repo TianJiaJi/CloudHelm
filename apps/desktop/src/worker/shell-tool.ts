@@ -32,7 +32,7 @@ const parameters = Type.Object({
 
 type ShellParameters = Static<typeof parameters>;
 
-const INTERIM_DESCRIPTION = '统一的远端 shell 入口（v1.3）。acquire 获取/复用受管终端（identity 当前仅支持 login）；exec 恒以登录身份执行一条命令（identity=root 会被直接拒绝；默认前台，超时或静默后转 running 继续观察，background=true 走受管后台作业）；snapshot 分页查看作业输出（TUI 画面会渲染并给出解析置信度）；send 用命名键表交互；wait 等待作业终态或匹配输出；kill 请求停止（后台走完整审核，前台复用已审核操作的停止通道）；destroy 释放终端。root 读取走 file 工具 identity=root（root SSH 通道），服务管理走 manage_service。所有远端变更仍经 SafetyGate。';
+const INTERIM_DESCRIPTION = '统一的远端 shell 入口（v1.3）。acquire 获取/复用受管终端（identity 当前仅支持 login）；exec 恒以登录身份执行一条命令（identity=root 会被直接拒绝；默认前台，超时或静默后转 running 继续观察，background=true 走受管后台作业）；snapshot 分页查看作业输出（TUI 画面会渲染并给出解析置信度）；send 用命名键表交互；wait 等待作业终态或匹配输出；kill 请求停止（后台走完整审核，前台复用已审核操作的停止通道）；destroy 释放终端。root 查询与操作用一条字面 sudo 命令执行（后端自动接私有凭据窗口，成功凭据随终端短期保留；sudo -S/su/嵌套 shell 与管道保持在外）；服务管理走 manage_service；过长内容写入与二进制传输等 SFTP 承载的工作走 file 工具。所有远端变更仍经 SafetyGate。';
 
 /** Dispatch-only facade: input validation stays data-only (schema + key table),
  * every fact comes back as structured results; nothing here writes remotely. */
@@ -60,7 +60,7 @@ async function dispatch(runtime: ShellRuntime, gate: SafetyGate, id: string, par
       // Root never rides exec: the shell channel is login-only, so a requested
       // root identity must fail loudly instead of silently running as login.
       if (params.identity === 'root') return { status: 'failed', code: 'identity-unavailable',
-        message: 'shell exec 恒以登录身份执行，不接受 identity=root；root 读取请用 file 工具 identity=root（经确认的 root SSH 通道），服务管理请用 manage_service，命令中也不要加 sudo/su。' };
+        message: 'shell exec 恒以登录身份执行，不接受 identity=root；root 查询请改用一条字面 sudo 命令（后端自动接私有凭据窗口；sudo -S、su、嵌套 shell 与管道保持在外），服务管理走 manage_service，过长内容的 root 写入/下载走 file 工具 identity=root。' };
       return runtime.exec({ hostId: params.hostId, terminalId: params.terminalId,
         command: requireValue(params.command, 'command'), ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
         ...(params.timeoutMs !== undefined ? { timeoutMs: Math.min(params.timeoutMs, 600000) } : {}),
