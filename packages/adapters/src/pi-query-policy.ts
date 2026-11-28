@@ -121,8 +121,16 @@ export class PiQueryPolicy {
       prepareLoadout: (loadout) => {
         const safe = { ...loadout, callable: loadout.callable.filter((tool) => this.queryAllowed(tool.name)) };
         const prepared = native.prepareLoadout?.(safe);
-        return prepared && { ...prepared, descriptions: { ...prepared.descriptions,
-          codemode: `${prepared.descriptions?.codemode ?? native.description}\nCloudHelm: queries only; models disabled. Fixed 15-second deadline, 32 calls, 4 concurrent queries, 4096 output tokens; an @options line stays out of the request. Cache slots cursor/operation/job/terminal/history/page accept only owned reference IDs and nonnegative cursors; cached data grants no authority.` } };
+        // SDK codemode adds a signature to callable queries. Keep model-facing
+        // declarations stable when availability changes; discovery and execution
+        // still use queryAllowed on every call, including revoked results.
+        const descriptions = { ...prepared?.descriptions };
+        for (const tool of loadout.declared) {
+          const business = this.tools.get(tool.name);
+          if (business?.access === 'query') descriptions[tool.name] = business.description;
+        }
+        return { ...prepared, descriptions: { ...descriptions,
+          codemode: `${prepared?.descriptions?.codemode ?? native.description}\nCloudHelm: queries only; models disabled. Fixed 15-second deadline, 32 calls, 4 concurrent queries, 4096 output tokens; an @options line stays out of the request. Cache slots cursor/operation/job/terminal/history/page accept only owned reference IDs and nonnegative cursors; cached data grants no authority.` } };
       },
       execute: async (id, args, signal, update, context) => {
         this.options.assertActive(); signal?.throwIfAborted(); assertStrictToolArguments(queryCodeSchema, args);

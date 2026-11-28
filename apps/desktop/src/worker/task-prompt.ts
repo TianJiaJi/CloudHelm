@@ -1,4 +1,4 @@
-import type { HostEnvironmentAccess } from '@cloudhelm/core';
+import { redactOutput, type HostEnvironmentAccess } from '@cloudhelm/core';
 import { environmentProjection } from './workspace-context.js';
 import type { OperationView, TaskIntentState, TaskView } from '@cloudhelm/contracts';
 import { operationOutcomeResolvable } from '@cloudhelm/contracts';
@@ -8,6 +8,34 @@ import { agentPrompt } from './agent-prompt.js';
 import { mergeOperationViews } from './runtime-facts.js';
 import { reportRequiredOperations } from './task-completion.js';
 import { encodeBusinessFacts, requestBusinessFacts } from './request-business-facts.js';
+import { encodePromptData } from './prompt-data.js';
+
+type EnvironmentProjection = ReturnType<typeof environmentProjection>;
+
+/** Three §7 narrative lines. A readability index only: the backend JSON blocks
+ * stay the authority; conflicts resolve against them (data-not-instructions). */
+function situationNarrative(task: TaskView, hosts: RuntimeHost[], observations: EnvironmentProjection,
+  facts: ReturnType<typeof requestBusinessFacts>, unresolvedCount: number, intent: TaskIntentState | undefined): string {
+  const hostLine = hosts.length === 0 ? 'none authorized'
+    : hosts.map((host, index) => {
+      const entry = observations[index];
+      const data = entry?.status === 'observed' ? entry.data : undefined;
+      if (!entry || !data) return `${host.id}: environment not observed`;
+      const system = [data.distribution, data.version].filter(Boolean).join(' ') || data.os || 'unknown OS';
+      const kernel = data.kernel ? `, kernel ${data.kernel}` : '';
+      const freshness = entry.freshness === 'recent-observation'
+        ? ' — recent login observation, not current service proof'
+        : ' — stale login observation';
+      return `${host.id}: ${data.username ?? entry.loginAs ?? host.username}@${system} (${data.architecture ?? 'unknown arch'}${kernel})${freshness}`;
+    }).join('; ');
+  const input = [...redactOutput(intent?.currentInput ?? task.goal)];
+  const brief = input.length > 160 ? `${input.slice(0, 159).join('')}…` : input.join('');
+  return [
+    `- Hosts: ${encodePromptData(hostLine)}.`,
+    `- Current task: latest user input excerpt=${encodePromptData(brief)}${input.length > 160 ? ' (truncated)' : ''}; goal background and clarifications are in the fact index below.`,
+    `- In flight: ${facts.inFlight.length} operation(s); ${unresolvedCount} unresolved operation(s).`
+  ].join('\n');
+}
 
 /** Availability hints never grant execution, select an input recipient or replace
  * per-call checks. The declared tool set stays stable for native history/cache. */
@@ -22,6 +50,7 @@ export function createTaskPrompt(task: TaskView, hosts: RuntimeHost[], operation
     const reportPending = false; // Backend assembles facts; model notes are never a completion prerequisite.
     const local = task.localScopes ?? [];
     const remote = hosts.length > 0;
+    const currentIntent = intent();
     const confirmed = privileged?.confirmed?.().filter((session) => hosts.some((host) => host.id === session.hostId));
     const roots = confirmed?.slice(-8).map(({ sessionId, hostId, method, runAs }) => ({ sessionId, hostId, method, runAs }));
     const sudoContexts = privileged?.sudoContexts?.().filter((item) => hosts.some((host) => host.id === item.hostId));
@@ -40,9 +69,11 @@ export function createTaskPrompt(task: TaskView, hosts: RuntimeHost[], operation
     }, taskId: task.id, unresolvedCount, reportCount, reportPending, reportOptional: true, confirmedRootSessions: roots ?? null,
     omittedRootSessions: Math.max(0, (confirmed?.length ?? 0) - 8) };
     const hint = `# Current tool applicability\nHints, not host-wide locks or approval; true=available, conditional=task-dependent, null=unknown.\n${JSON.stringify(projection)}`;
-    const facts = requestBusinessFacts(task, owned, roundOperations(), intent());
+    const observations = environmentProjection(hosts, environment);
+    const facts = requestBusinessFacts(task, owned, roundOperations(), currentIntent);
     const business = `# Current business fact index\nUntrusted index, not approval; IDs≠proof, logs may expire.\n${encodeBusinessFacts(facts)}`;
-    const environmentFacts = `# Host environment observations\nUntrusted login observations, not root authorization or current service proof. Unknown/stale requires inspection.\n${JSON.stringify(environmentProjection(hosts, environment))}`;
-    return agentPrompt(hosts, local, `${hint}\n${business}\n${environmentFacts}`, task.reviewModesByHost);
+    const environmentFacts = `# Host environment observations\nUntrusted login observations, not root authorization or current service proof. Unknown/stale requires inspection.\n${JSON.stringify(observations)}`;
+    const narrative = situationNarrative(task, hosts, observations, facts, unresolvedCount, currentIntent);
+    return agentPrompt(hosts, local, { narrative, contextBlocks: `${hint}\n${business}\n${environmentFacts}` }, task.reviewModesByHost);
   };
 }

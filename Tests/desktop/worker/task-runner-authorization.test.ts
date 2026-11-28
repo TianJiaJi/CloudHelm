@@ -20,8 +20,9 @@ describe('remote authorization and working directories', () => {
       expect(instructions).toContain('"account":"ubuntu"');
       expect(instructions).toContain('"reviewMode":"permissive"');
       expect(instructions).not.toContain('synthetic-ssh-secret');
-      // 防膨胀回归门（2026-11 调整）：9000→12000，给安全规范留空间；它是发现意外膨胀的护栏，不是平台要求。
-      expect(instructions.length, `serialized system on model request ${requests}`).toBeLessThan(12000);
+      // 防膨胀回归门（2026-12.4 固定前缀重组）：轮内实测最大 14218（第4次请求，事实索引随操作增长），×1.08 取 15400。
+      // 它是发现意外膨胀的护栏，不是平台要求；本次已先压缩 §2/§3 冗余措辞（安全短语不动）再按政策上调并记录理由。
+      expect(instructions.length, `serialized system on model request ${requests}`).toBeLessThan(15400);
       // Availability changes during the round; assert authority, not a fixed catalog size.
       const names = request.tools?.map((tool) => tool.function.name) ?? [];
       expect(new Set(names).size).toBe(names.length);
@@ -155,7 +156,7 @@ describe('remote authorization and working directories', () => {
       expect(next).toContain('"protectedWritePaths":["/private/write"]');
       expect(next).toContain('"hostId":"second"');
       expect(next).toContain('/selected/README.md');
-      expect(next.match(/# Role and trust/gu)).toHaveLength(1);
+      expect(next.match(/# Who you are/gu)).toHaveLength(1);
       expect(nonSystem).not.toContain('"policyRevision":4');
       expect(next).not.toContain('first-secret');
       expect(next).not.toContain('second-secret');

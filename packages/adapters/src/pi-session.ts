@@ -25,7 +25,12 @@ import { assertUnchangedToolArguments, toPiTool } from './pi-tool-validation.js'
 import { captureRequestPayload } from './pi-request-payload.js';
 import askUser, { ASK_CHANNEL, askUserParameters, type AskBridgeEvent } from './pi-extensions/ask-user/index.js';
 
-const conversationSystemPrompt = (prompt: string) => [prompt, description, ...guidelines].join('\n');
+const clarificationGuidance = [description, ...guidelines].join('\n');
+function conversationSystemPrompt(prompt: string, prefix?: string): string {
+  if (prefix === undefined) return [prompt, clarificationGuidance].join('\n');
+  if (!prefix || !prompt.startsWith(prefix)) throw new Error('CloudHelm stable system prefix is missing or changed');
+  return `${prefix}${clarificationGuidance}\n\n${prompt.slice(prefix.length)}`;
+}
 interface ActiveCompaction {
   lease: IdleCompactionLease; controller: AbortController; selected: SessionProfile;
   generation: string | undefined; contextRevision: string;
@@ -54,7 +59,7 @@ export async function createConversationSession(options: SessionOptions): Promis
     let assertCompactionActive = () => options.assertActive();
     const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager: settings, eventBus: bus,
       noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-      systemPrompt: conversationSystemPrompt(options.systemPrompt),
+      systemPrompt: conversationSystemPrompt(options.systemPrompt, options.systemPromptPrefix),
       extensionFactories: [...queryPolicy.factories(), { name: '@cloudhelm/pi-ask-user', factory: askUser }, {
         name: '@cloudhelm/lifecycle', factory: (pi) => {
           pi.on('tool_execution_start', (event) => {
@@ -201,7 +206,7 @@ class PiConversationSession implements ConversationSession {
           throw new Error('CloudHelm system authorization projection unavailable');
         }
         // Pi stores custom prompts in the preamble section; changing content would duplicate the prompt.
-        const current = conversationSystemPrompt(options.currentSystemPrompt());
+        const current = conversationSystemPrompt(options.currentSystemPrompt(), options.systemPromptPrefix);
         if (!current.trim()) throw new Error('CloudHelm system authorization projection is empty');
         requestContext = { ...context, messages: context.messages.map((message) => message.role === 'system'
           && message.content === '' && typeof message.sections?.preamble === 'string'
@@ -347,8 +352,8 @@ class PiConversationSession implements ConversationSession {
   }
   private generation(): string { return JSON.stringify([this.controlRevision, this.options.requestGeneration?.()]); }
   contextSnapshot(systemPrompt?: string) {
-    return sessionContextSnapshot(this.session, this.selected, conversationSystemPrompt(this.options.systemPrompt),
-      conversationSystemPrompt(systemPrompt ?? this.options.currentSystemPrompt?.() ?? this.options.systemPrompt), !this.switched,
+    return sessionContextSnapshot(this.session, this.selected, conversationSystemPrompt(this.options.systemPrompt, this.options.systemPromptPrefix),
+      conversationSystemPrompt(systemPrompt ?? this.options.currentSystemPrompt?.() ?? this.options.systemPrompt, this.options.systemPromptPrefix), !this.switched,
       this.previousFrameTokens, this.generation(), this.options.inputHistoryAllowed);
   }
   contextTokens(): number { return this.contextSnapshot().budget.usedTokens; }

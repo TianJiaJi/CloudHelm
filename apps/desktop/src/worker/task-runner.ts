@@ -37,6 +37,7 @@ import { ShellRuntime } from './shell-runtime.js';
 import { createShellTool } from './shell-tool.js';
 import { blockedOperationFeedback } from './operation-feedback.js';
 import { createTaskPrompt } from './task-prompt.js';
+import { AGENT_PROMPT_PREFIX } from './agent-prompt.js';
 import { WorkJournal } from './work-journal.js';
 import { LocalFileAccess } from './local-file-access.js';
 import { LogicalContextTracker, createSetDefaultCwdTool } from './logical-context.js';
@@ -246,7 +247,7 @@ export class TaskRunner {
       inputHistoryAllowed: (id) => this.intents.inputHistoryAllowed(id),
       queryReferenceAllowed: (id) => this.execution.hasOperation(id) || this.hosts.some((host) => host.id === id)
         || this.terminalPool.owns(id) || this.execution.operationsSnapshot().some((op) => op.executionJob?.jobId === id),
-      systemPrompt: currentSystemPrompt(), currentSystemPrompt,
+      systemPrompt: currentSystemPrompt(), currentSystemPrompt, systemPromptPrefix: AGENT_PROMPT_PREFIX,
       tools: withActionRecording(observeProgressTools([...remoteTools, createSetDefaultCwdTool({ hosts: this.hosts,
         verify: this.verifyDefaultCwd ? (hostId: string, path: string) => this.verifyDefaultCwd!(hostId, path) : undefined,
         apply: (hostId, loginAs, canonical) => this.logicalContexts.setExplicit(hostId, loginAs, canonical, () => this.reviews.invalidate()),

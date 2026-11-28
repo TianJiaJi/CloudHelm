@@ -13,7 +13,7 @@ import { assertRemoteReadAllowed, RemoteReadPolicyError, resolveRemoteReadTarget
 
 type Reply = { content: Array<{ type: 'text'; text: string }>; details: unknown; structuredContent?: unknown; isError?: boolean };
 
-const INTERIM_DESCRIPTION = '统一的远端文件入口（v1.3）。read 读取有界文本（默认 128KiB、上限 1MiB，可 offset 续读；二进制、超限与续读返回事实收据）；write 写入不超过 1MiB 的文本（目标已存在时按 conflict 策略 error/skip/rename/overwrite 处理，overwrite 复用经审核的元数据保持替换）；upload 从用户已选本地源上传（同样受 1MiB 与 conflict 策略约束）；download 把远端常规文件流式下载到任务私有目录（上限 64MiB，收据含本地绝对路径与 sha256）；delete 删除常规文件（保留私有恢复副本）；ls 列目录（至多 500 项）；mkdir 递归创建目录。identity=root 时优先复用已确认的 root 会话，登录用户本身是 root 则走普通通道，否则请求建立 root SSH 会话（用户确认、凭据只进私有窗口）；被拒返回收据，可改走 shell。所有远端变更经 SafetyGate；事实收据与操作反馈是唯一事实来源，不重放未知结果。';
+const INTERIM_DESCRIPTION = '统一的远端文件入口（v1.3）。read 读取有界文本（默认 128KiB、上限 1MiB，可 offset 续读；二进制、超限与续读返回事实收据）；write 写入不超过 1MiB 的文本（目标已存在时按 conflict 策略 error/skip/rename/overwrite 处理，overwrite 复用经审核的元数据保持替换）；upload 从用户已选本地源上传（同样受 1MiB 与 conflict 策略约束）；download 把远端常规文件流式下载到任务私有目录（上限 64MiB，收据含本地绝对路径与 sha256）；delete 删除常规文件（保留私有恢复副本）；ls 列目录（至多 500 项）；mkdir 递归创建目录。identity=root 时优先复用已确认的 root 会话，登录用户本身是 root 则走普通通道，否则请求建立 root SSH 会话（用户确认、凭据只进私有窗口）。所有远端变更经 SafetyGate；事实收据与操作反馈是唯一事实来源，不重放未知结果。';
 
 const parameters = Type.Object({
   action: Type.Union([Type.Literal('read'), Type.Literal('write'), Type.Literal('upload'), Type.Literal('download'),

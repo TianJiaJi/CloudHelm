@@ -80,6 +80,10 @@ export interface SessionOptions {
   /** Validates bounded query-cache references only; never grants tool execution. */
   queryReferenceAllowed?(id: string): boolean;
   thinkingLevel?: ThinkingLevel; profile: SessionProfile; systemPrompt: string; tools: BusinessTool[];
+  /** Exact immutable prefix already present in every systemPrompt projection.
+   * The adapter inserts its fixed guidance here, before the dynamic remainder.
+   * A mismatch fails closed; this boundary is backend-owned, never parsed from chat. */
+  systemPromptPrefix?: string;
   /** Backend-owned, per-request system prompt projection; never derive it from conversation messages. */
   currentSystemPrompt?(): string;
   clarification: ClarificationPort; storage?: SessionStorage;
