@@ -29,5 +29,5 @@ export interface RemoteToolDependencies {
   /** Read-only fixed exec on the login connection (identity probes; never gated). */
   probeExec?(hostId: string, command: string): Promise<{ exitCode: number; output: string }>;
   scope(host: RuntimeHost, terminalId: string, cwd?: string): OperationScope;
-  runOperation(gate: SafetyGate, operation: ProposedOperation, signal: AbortSignal | undefined, hostLabel: string, onFileInspection?: import('@cloudhelm/core').ExecutionOptions['onFileInspection']): Promise<{ result?: import('@cloudhelm/core').OperationResult; readOnly?: boolean; content: Array<{ type: 'text'; text: string }>; details: unknown; structuredContent?: unknown; isError: boolean }>;
+  runOperation(gate: SafetyGate, operation: ProposedOperation, signal: AbortSignal | undefined, hostLabel: string, onFileInspection?: import('@cloudhelm/core').ExecutionOptions['onFileInspection']): Promise<{ result?: import('@cloudhelm/core').OperationResult; readOnly?: boolean; content: Array<{ type: 'text'; text: string }>; details: unknown; structuredContent?: unknown; isError: boolean; blockCode?: string }>;
 }

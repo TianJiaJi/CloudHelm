@@ -50,6 +50,14 @@ export interface SessionUsage {
   model: { provider: string; modelId: string }; usedTokens: number | null; contextWindow: number | null;
   source: 'provider' | 'estimate' | 'unknown'; updatedAt: number;
 }
+/** Final wire payload capture for the opt-in local debug replay; secrets are redacted at write time. */
+export interface ModelPayloadCapture {
+  purpose: 'conversation' | 'compaction';
+  transport?: string;
+  payload: string;
+  truncated: boolean;
+  totalBytes: number;
+}
 export type SessionEvent =
   | { type: 'lifecycle'; value: import('./agent-lifecycle.js').AgentLifecycleObservation }
   | { type: 'reasoning-progress'; value: ReasoningProgress | null }
@@ -58,6 +66,7 @@ export type SessionEvent =
   | { type: 'thinking'; value: ThinkingView }
   | { type: 'text'; value: SessionText }
   | { type: 'usage'; value: SessionUsage }
+  | { type: 'model-payload'; value: ModelPayloadCapture }
   | { type: 'tool-start'; id: string; name: string; args: unknown; parentToolCallId?: string }
   | { type: 'tool-end'; id: string; name: string; isError: boolean; parentToolCallId?: string; durationMs?: number }
   | { type: 'response'; attempt?: ModelRequestAttempt; status?: string; error?: string }

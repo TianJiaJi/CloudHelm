@@ -32,11 +32,11 @@
 
 ## 目标设计与整改
 
-以下是后续开发目标与研究依据，不代表当前产品已经实现；实际进度以整改账及对应验收为准。
+[v5.3 Agent 重构实施计划](V5_3_REFACTOR_PLAN.md)是本轮审计后重写的唯一实施入口；配套阅读[工程边界与状态契约](V5_3_ENGINEERING_BOUNDARIES_PROPOSAL.md)和[主机访问与恢复规格](V5_3_HOST_ACCESS_DESIGN.md)。三份文档替代同路径旧稿，属于后续目标，不代表当前产品已实现，也不授权自动操作真实服务器。以下资料保留各自历史事实与研究价值；与本轮目标冲突时以新计划及配套契约为准，实际完成状态仍须对应验收证据。
 
 | 文档 | 用途 |
 | --- | --- |
-| [安全与自主执行统一设计](AGENT_SAFETY_AND_AUTONOMY_DESIGN.md) | 统一目标入口：模式3、审核/诊断AI、软拦截纠正、硬熔断、未知核验与自主续跑 |
+| [安全与自主执行统一设计](AGENT_SAFETY_AND_AUTONOMY_DESIGN.md) | 历史目标与研究：模式3、审核/诊断AI、软拦截纠正、未知核验与自主续跑；不覆盖本轮计划 |
 | [安全系统比较研究](SECURITY_SYSTEM_COMPARATIVE_REVIEW.md) | 现有实现与原安全方案的比较、修正依据及局部验证 |
 | [运行连续性研究](AGENT_CONTINUITY_DESIGN_REVIEW.md) | 长任务、失败重试、检查点、澄清与恢复的研究依据 |
 | [整改进度总览](REPAIR_STATUS_OVERVIEW.md) | 父项状态、近期子包与待验收边界 |

@@ -34,7 +34,9 @@ export function AgentLayout({ connecting, hiddenInputs, appVersion, navigate, co
                 <Icon name="chevron" size={11} />
                 <strong>{conversation ? conversation.goal : '新对话'}</strong>
               </span>
-              {activeHost && <Pill className={styles.topbarPill} title="当前对话的权限档位；切换请使用输入框的权限选择">{reviewLabel[conversation?.reviewModesByHost?.[activeHost.id] ?? activeHost.defaultMode]}</Pill>}
+              {activeHost && (window.cloudhelm.unreviewedSafety
+                ? <Pill className={styles.topbarPill} title="免审模式：审核链路已停用；关闭 CLOUDHELM_UNREVIEWED 后恢复">免审模式</Pill>
+                : <Pill className={styles.topbarPill} title="当前对话的权限档位；切换请使用输入框的权限选择">{reviewLabel[conversation?.reviewModesByHost?.[activeHost.id] ?? activeHost.defaultMode]}</Pill>)}
               {conversation && <small className={styles.topbarMeta}>{statusLabel[conversation.status]}</small>}
               {conversation && <button type="button" title="查看执行详情" onClick={() => useUi.getState().openReport(conversation.id)}><Icon name="plan" size={13} />详情</button>}
               <button aria-pressed={drawerOpen} onClick={() => useUi.getState().toggleDrawer()}><Icon name="terminal" size={13} />终端</button>

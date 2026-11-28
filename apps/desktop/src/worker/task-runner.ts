@@ -292,7 +292,7 @@ export class TaskRunner {
       event: taskSessionEvents(this.task.id, { event: (event) => this.signals.event(event), usageBudget: () => this.agent ? this.preparationSnapshot().budget : undefined,
         request: () => ({ count: this.requestCount, started: this.requestStarted }), activity: () => this.publishExecution(),
         compactionFailed: (error) => { if (this.status === 'running') this.setStatus('paused', error); },
-        diagnostic: (event) => this.diagnostic(event), turnEnd: () => this.progress.endTurn() })
+        diagnostic: (event) => this.diagnostic(event), replay: (record) => this.signals.replay?.(record), turnEnd: () => this.progress.endTurn() })
     });
   }
 

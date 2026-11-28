@@ -11,6 +11,8 @@ const resolvedTheme = initialAppearance.mode === 'system'
   : initialAppearance.mode;
 // Same for the layout mode: the store reads this before its first render.
 const initialLayout = ipcRenderer.sendSync('cloudhelm:initial-layout') as StoredLayoutSettings;
+// 免审模式：首帧前同步读取，安全控件据此置灰。
+const unreviewedSafety = ipcRenderer.sendSync('cloudhelm:initial-unreviewed') as boolean;
 
 // In a sandboxed renderer the preload runs before the parser creates <html>,
 // so the attributes are written as soon as the document element appears —
@@ -25,6 +27,7 @@ if (document.documentElement) applyInitialDocumentState();
 else document.addEventListener('readystatechange', applyInitialDocumentState);
 
 const api: DesktopAPI = {
+  unreviewedSafety,
   openReferenceDraft: (scope) => invoke('open-reference-draft', scope),
   claimDraftReferences: (draftId, ids) => invoke('claim-draft-references', draftId, ids),
   releaseReferenceDraft: (draftId) => invoke('release-reference-draft', draftId),

@@ -3,6 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { redactOutput, safeDiagnostic, type DiagnosticEvent } from '@cloudhelm/core';
 import type { AppEvent, DebugReplayAction, DebugReplayView, OperationView } from '@cloudhelm/contracts';
+import type { ModelPayloadRecord } from '@cloudhelm/contracts/runtime';
+
+/** Upper bound for a single recorded terminal output tail; the full log stays in the operation journal. */
+const maxOutputTail = 4096;
 
 /** Local-only, opt-in evidence capture. No reference expansion or private input channel. */
 export class DebugReplay {
@@ -43,16 +47,34 @@ export class DebugReplay {
   }
 
   diagnostic(event: DiagnosticEvent): void {
-    if (this.enabled && ['task.status', 'model.request', 'model.response', 'tool.start', 'tool.end', 'tool.refused', 'review.result', 'operation', 'publish-package.status', 'authentication.reused'].includes(event.event)) {
+    if (this.enabled && ['task.status', 'model.request', 'model.response', 'terminal.state', 'tool.start', 'tool.end', 'tool.refused', 'review.result', 'operation', 'publish-package.status', 'authentication.reused'].includes(event.event)) {
       this.write({ type: 'diagnostic', ...safeDiagnostic(event) });
     }
+  }
+
+  /** Final model wire payload; local-only redacted evidence, never state or renderer content. */
+  modelPayload(record: ModelPayloadRecord): void {
+    if (!this.enabled) return;
+    this.write({ type: 'model-payload', taskId: record.taskId, purpose: record.purpose, transport: record.transport,
+      truncated: record.truncated, totalBytes: record.totalBytes, payload: redactOutput(record.payload) });
+  }
+
+  /** Which terminal (and task/host when known) received a command, plus its outcome. */
+  terminalCommand(event: Extract<AppEvent, { type: 'terminal-command' }>): void {
+    if (!this.enabled) return;
+    this.write({ type: 'terminal-command-record', terminalId: event.terminalId, generation: event.generation,
+      phase: event.phase, ...(event.command ? { command: redactOutput(event.command) } : {}),
+      ...(event.exitCode !== undefined ? { exitCode: event.exitCode } : {}),
+      ...(event.taskId ? { taskId: event.taskId } : {}), ...(event.hostId ? { hostId: event.hostId } : {}) });
   }
 
   operation(value: OperationView): void {
     if (!this.enabled) return;
     this.write({ type: 'operation-record', taskId: value.taskId, operationId: value.id, toolCallId: value.toolCallId,
+      hostId: value.hostId, terminalId: value.logRef, cwd: value.commandSource?.cwd,
       status: value.status, ruleId: value.ruleId, failureKind: value.failureKind, readOnly: value.readOnly,
       exitCode: value.exitCode, effects: value.effects, preview: redactOutput(value.preview),
+      outputTail: value.outputTail ? redactOutput(value.outputTail.slice(-maxOutputTail)) : undefined,
       reconciliation: value.reconciliation?.kind, recoveryAction: value.recoveryDecision?.action,
       recoveryActionId: value.recoveryDecision?.actionId, recoveryResumed: value.recoveryDecision?.resumed,
       recoveryNote: value.recoveryDecision?.resumeNote ? redactOutput(value.recoveryDecision.resumeNote) : undefined,

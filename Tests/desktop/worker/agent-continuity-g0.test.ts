@@ -67,10 +67,9 @@ it('G0-C02: a user denial allows unrelated diagnosis but prevents further writes
   expect(observed.restrictions).toEqual(['user-denied']);
 });
 
-it.each(['failed', 'unknown'] as const)('G0-C03: %s mutation allows diagnosis without permitting writes or clearing verification', async (status) => {
+it.each(['failed', 'unknown'] as const)('G0-C03: %s mutation permits read-only diagnosis, but the next write is refused and suspends the agent', async (status) => {
   const observed = await scenario('mkdir /tmp/g0-work', (operation) => ({ operationId: operation.id,
     status, exitCode: status === 'failed' ? 1 : undefined, effects: 'possible', stdoutTail: 'synthetic partially applied change' }), true, true);
-  expect(observed).toMatchObject({ errors: [], commands: ['mkdir /tmp/g0-work', 'df -h'], requests: 4, status: 'paused' });
-  expect(observed.toolMessages.join('\n')).toContain('unresolved-prior-operation');
+  expect(observed).toMatchObject({ errors: [], commands: ['mkdir /tmp/g0-work', 'df -h'], requests: 3, status: 'paused' });
   expect(observed.restrictions).toEqual(['outcome-unverified']);
 });

@@ -22,6 +22,7 @@ import { openSessionStorage } from './pi-session-storage.js';
 import { installSessionModel, isolatedModelRuntime, resolveSessionModel } from './pi-session-model.js';
 import { description, guidelines } from './pi-extensions/ask-user/prompts.js';
 import { assertUnchangedToolArguments, toPiTool } from './pi-tool-validation.js';
+import { captureRequestPayload } from './pi-request-payload.js';
 import askUser, { ASK_CHANNEL, askUserParameters, type AskBridgeEvent } from './pi-extensions/ask-user/index.js';
 
 const conversationSystemPrompt = (prompt: string) => [prompt, description, ...guidelines].join('\n');
@@ -209,6 +210,8 @@ class PiConversationSession implements ConversationSession {
       const profile = this.active;
       const selected = this.selected;
       const generation = this.generation();
+      // Local debug replay: capture the final wire payload exactly as dispatched.
+      options.event({ type: 'model-payload', value: captureRequestPayload(purpose, streamOptions?.transport, requestContext.messages) });
       let attempted: ModelRequestAttempt | undefined;
       const meter = meterModelRequest({ api: model.api, purpose, transport: streamOptions?.transport,
         signal: preparation ? AbortSignal.any([preparation.controller.signal, ...(streamOptions?.signal ? [streamOptions.signal] : [])]) : streamOptions?.signal,

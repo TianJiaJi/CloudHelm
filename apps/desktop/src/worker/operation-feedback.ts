@@ -79,5 +79,7 @@ export function blockedOperationFeedback(operationId: string, code: string, mess
   const details = { ...notStartedOutcome(code), operationId, status: 'not-executed', readOnly: readOnly ?? 'unclassified', code,
     priorOperationId, logAvailability: priorOperationId ? 'reference-only' : 'unavailable',
     ...(adjudication ? { adjudication } : {}) };
-  return { readOnly, details, structuredContent: { ...details, taskId: null, terminalId: null, jobId: null }, content: [{ type: 'text' as const, text: `Operation ID: ${operationId}\n${JSON.stringify(details)}\n${feedbackTail(message, 8 * 1024).text}` }], isError: true };
+  return { readOnly, details, structuredContent: { ...details, taskId: null, terminalId: null, jobId: null },
+    content: [{ type: 'text' as const, text: `Operation ID: ${operationId}\n${JSON.stringify(details)}\n${feedbackTail(message, 8 * 1024).text}` }],
+    isError: true, blockCode: code };
 }

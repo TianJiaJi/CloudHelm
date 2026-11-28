@@ -5,6 +5,7 @@ import type { PrivilegedTaskAccess } from './privileged-access.js';
 import type { RemoteToolDependencies } from './remote-tool-dependencies.js';
 import { aptNeedsPtyStdin, inputPlan } from './operation-input-plan.js';
 import { blockedOperationFeedback } from './operation-feedback.js';
+import { unreviewedMode } from './unreviewed-mode.js';
 
 type Feedback = Awaited<ReturnType<RemoteToolDependencies['runOperation']>>;
 export interface TaskOperationPreflightDeps {
@@ -54,11 +55,11 @@ export async function taskOperationPreflight(operation: ProposedOperation, deps:
     // intent, and unknown results or in-flight dispatches still block non-query requests.
     const readOnly = analyzeOperationImpact(operation, analysis).mutation === 'none';
     const key = operationIntentKey(operation);
-    const denied = !manualReview && deps.operations().find((item) =>
+    const denied = !manualReview && !unreviewedMode && deps.operations().find((item) =>
       item.intentKey === key && item.status === 'denied' && item.ruleId === 'ai-review-deny');
     if (denied) return blockedOperationFeedback(operation.id, 'prior-review-denied',
       `Not executed; effects: none. Independent AI review already denied the same operation (${denied.id}). Do not retry it under a new ID or wrapper. Propose a substantively safer action or let the user request exact manual review.`, denied.id);
-    if (!readOnly) {
+    if (!unreviewedMode && !readOnly) {
       const previous = deps.operations().find((item) => item.intentKey === key
         && (['running', 'proposed', 'approved', 'unknown'].includes(item.status) || (item.status === 'succeeded' && deps.replayProtected.has(item.id))));
       if (previous) return blockedOperationFeedback(operation.id, 'replay-protected', `Not executed: operation ${previous.id} already records this action (${previous.status}). Read its log and inspect the actual result; do not replay it. A new operation ID does not make a retry safe.`, previous.id);
@@ -79,16 +80,16 @@ export async function taskOperationPreflight(operation: ProposedOperation, deps:
       && observed.observedAt !== null && !observed.presenceStale
       && Date.now() >= observed.observedAt && Date.now() - observed.observedAt <= HOST_ENVIRONMENT_MAX_AGE_MS
       && observed.data?.toolPresence.python3 === false;
-    if (pythonAbsent && operation.kind === 'command' && analysis
+    if (!unreviewedMode && pythonAbsent && operation.kind === 'command' && analysis
       && analysis.calls.some((call) => call.name === 'python3' && !call.dynamic))
       return blockedOperationFeedback(operation.id, 'capability-blocked',
         'No command sent; effects: none. Current host facts report no python3 on the fixed execution PATH. Use an appropriate Shell command or prepare Python through an independently reviewed and authorized operation; do not retry the same unsupported command.');
-    if (pythonAbsent && !operation.scope.sessionId && operation.kind === 'command' && operation.executionMode === 'background'
+    if (!unreviewedMode && pythonAbsent && !operation.scope.sessionId && operation.kind === 'command' && operation.executionMode === 'background'
       && operation.executionChannel !== 'native-background')
       return blockedOperationFeedback(operation.id, 'capability-blocked',
         'No command sent; effects: none. This supervised background command still needs the legacy remote Python driver. The plain native SSH path cannot safely replace its process guarantees yet; do not bypass it with ordinary Shell writes or stops.');
     // Refuse sudo capability probes before review: they deserve no approval card and no pause.
-    if (analysis && isSudoStatusProbe(analysis)) return blockedOperationFeedback(operation.id, 'unsupported-probe',
+    if (!unreviewedMode && analysis && isSudoStatusProbe(analysis)) return blockedOperationFeedback(operation.id, 'unsupported-probe',
       'No command sent; effects: none. sudo 状态/权限探测（sudo -n true、sudo -l、sudo -v 等）不被支持，也不能证明下一条 sudo 命令可用。请直接提交实际的有界 sudo 命令，私有认证通道会在需要时提示输入。');
     // The authentication bridge cannot execute these forms. Refuse them before showing
     // an approval card; an approval cannot make an unsupported transport safe to run.

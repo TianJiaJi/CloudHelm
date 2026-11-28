@@ -1,4 +1,5 @@
 import type { ContextBudget, DiagnosticEvent, SessionEvent } from '@cloudhelm/core';
+import type { ModelPayloadRecord } from '@cloudhelm/contracts/runtime';
 import type { TaskSignals } from './task-signals.js';
 import { taskToolDiagnostic } from './task-tool-diagnostic.js';
 
@@ -6,7 +7,7 @@ import { taskToolDiagnostic } from './task-tool-diagnostic.js';
 export function taskSessionEvents(taskId: string, hooks: {
   event: TaskSignals['event']; request(): { count: number; started: number }; usageBudget?(): ContextBudget | undefined;
   activity(): void; compactionFailed(error?: string): void;
-  diagnostic(event: DiagnosticEvent): void; turnEnd(): void;
+  diagnostic(event: DiagnosticEvent): void; replay?(record: ModelPayloadRecord): void; turnEnd(): void;
 }): (event: SessionEvent) => void {
   let lastResponse: string | undefined;
   return (event) => {
@@ -25,6 +26,7 @@ export function taskSessionEvents(taskId: string, hooks: {
       hooks.event({ type: 'context-compaction', taskId, status: event.status });
       if (event.status === 'failed') hooks.compactionFailed(event.error);
     }
+    if (event.type === 'model-payload') hooks.replay?.({ ...event.value, taskId });
     if (event.type === 'tool-start' || event.type === 'tool-end') hooks.diagnostic(taskToolDiagnostic(event));
     if (event.type === 'response') {
       const request = hooks.request(); const attempt = event.attempt;

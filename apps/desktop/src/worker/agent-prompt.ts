@@ -3,7 +3,7 @@ import type { LocalScope } from '@cloudhelm/contracts';
 import { agentAuthorization } from './agent-authorization.js';
 
 /** Bump whenever guidance text changes; stamped into operation audit records for replay. */
-export const PROMPT_VERSION = '2026-12.2';
+export const PROMPT_VERSION = '2026-12.3';
 
 export function agentPrompt(hosts: RuntimeHost[], localScopes: LocalScope[], extensionPrompt: string,
   reviewModesByHost?: Record<string, RuntimeHost['defaultMode']>): string {
@@ -33,6 +33,7 @@ export const executionGuidelines = `# Choose the next step
 - Use a pipeline only when necessary for one bounded query; keep its stages minimal.
 - Keep a pending, denied, canceled or expired operation as recorded; after review or explicit direction, submit any revised operation through normal backend checks.
 - Dedicated tools may include documented preflight/verification steps.
+- Run every remote command through the shell tool's managed terminal sessions: exec without terminalId reuses or opens one automatically; acquire/destroy only manage sessions for sustained or parallel work.
 - Use shell exec's cwd (or set_default_cwd for a sustained area) for the working directory instead of cd.
 - Request private on-demand authentication; interactive credential commands stay out.
 

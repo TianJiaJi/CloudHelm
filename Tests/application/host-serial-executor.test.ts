@@ -93,6 +93,20 @@ describe('cross-task host write isolation', () => {
     expect(downstream.execute).toHaveBeenCalledOnce();
   });
 
+  it('lets writes through a restored lock only when unreviewed mode explicitly allows it, while keeping the bookkeeping', async () => {
+    const downstream = { execute: vi.fn().mockResolvedValue({ operationId: 'write', status: 'succeeded', stdoutTail: '' }) };
+    const serial = new HostSerialExecutor(downstream, { allowUnresolvedWrites: true });
+    serial.restore([{ id: 'previous-unknown', hostId: 'host' }]);
+    expect((await serial.execute({ ...operation, id: 'write' }, 'fingerprint')).status).toBe('succeeded');
+    expect(downstream.execute).toHaveBeenCalledOnce();
+    // A background-job stop is not refused either: the bypass covers canControlOperation.
+    expect(serial.canControlOperation('host', 'unrelated-stop')).toBe(true);
+    // The unresolved record survives the bypass: hasPendingOrUnresolved and reconcile stay truthful.
+    expect(serial.hasPendingOrUnresolved('host')).toBe(true);
+    expect(serial.reconcile('host', 'previous-unknown')).toBe(true);
+    expect(serial.hasPendingOrUnresolved('host')).toBe(false);
+  });
+
   it('does not release a running command when an inspection fails or becomes unknown', async () => {
     let finish!: (value: 'exited' | 'unknown') => void;
     const remoteCompletion = new Promise<'exited' | 'unknown'>((resolve) => { finish = resolve; });

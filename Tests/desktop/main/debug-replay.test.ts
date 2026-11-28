@@ -54,14 +54,48 @@ it('stops at the local capacity limit without truncating existing records', () =
   expect(replay.control('read')).toMatchObject({ enabled: false, error: expect.stringContaining('容量上限'), text: before });
 });
 
-it('keeps separate operation IDs for one tool call and omits unrelated fields', () => {
+it('keeps separate operation IDs for one tool call and records terminal provenance with redacted output tail', () => {
   const { replay } = setup();
   replay.control('enable');
   const op = { taskId: 'task', hostId: 'host', toolCallId: 'call', kind: 'command', createdAt: 1 } as const;
-  replay.operation({ ...op, id: 'observation', status: 'succeeded', preview: 'id', exitCode: 0, outputTail: 'unrecorded-terminal-output' });
+  replay.operation({ ...op, id: 'observation', status: 'succeeded', preview: 'id', exitCode: 0, logRef: 'terminal-1',
+    commandSource: { version: 1, cwd: '/srv/app' }, outputTail: 'disk ok\nsecret-key=leaked-value' });
   replay.operation({ ...op, id: 'candidate', status: 'denied', preview: 'blocked command', ruleId: 'continuation-read-only' });
   const lines = replay.control('read').text!.trim().split('\n').map((line) => JSON.parse(line));
-  expect(lines.slice(1)).toMatchObject([{ toolCallId: 'call', operationId: 'observation', exitCode: 0 },
+  expect(lines.slice(1)).toMatchObject([{ toolCallId: 'call', operationId: 'observation', exitCode: 0,
+    terminalId: 'terminal-1', cwd: '/srv/app' },
     { toolCallId: 'call', operationId: 'candidate', ruleId: 'continuation-read-only' }]);
-  expect(JSON.stringify(lines)).not.toContain('unrecorded-terminal-output');
+  const text = JSON.stringify(lines);
+  expect(text).toContain('disk ok');
+  expect(text).not.toContain('leaked-value');
+});
+
+it('records the final model payload and terminal commands while enabled', () => {
+  const { replay } = setup();
+  replay.modelPayload({ taskId: 'task', purpose: 'conversation', transport: 'remote', payload: 'unlogged-payload',
+    truncated: false, totalBytes: 15 });
+  replay.terminalCommand({ type: 'terminal-command', terminalId: 'terminal-1', generation: 2, phase: 'start',
+    command: 'df -h', taskId: 'task', hostId: 'host' });
+  expect(replay.control('read').text).toBe('');
+  replay.control('enable');
+  replay.modelPayload({ taskId: 'task', purpose: 'conversation', transport: 'remote',
+    payload: '# system\nUse tools.\n\n# user\ntoken=secret-value-123', truncated: false, totalBytes: 47 });
+  replay.modelPayload({ taskId: 'task', purpose: 'compaction', payload: 'summary'.repeat(4096), truncated: true, totalBytes: 28672 });
+  replay.terminalCommand({ type: 'terminal-command', terminalId: 'terminal-1', generation: 2, phase: 'start',
+    command: 'df -h', taskId: 'task', hostId: 'host' });
+  replay.terminalCommand({ type: 'terminal-command', terminalId: 'terminal-1', generation: 2, phase: 'end', exitCode: 0 });
+  replay.diagnostic({ event: 'terminal.state', terminalId: 'terminal-1', status: 'open' });
+  replay.diagnostic({ event: 'terminal.data', text: 'unrelated' });
+  const lines = replay.control('read').text!.trim().split('\n').map((line) => JSON.parse(line));
+  expect(lines.map((line) => line.type)).toEqual(['capture-start', 'model-payload', 'model-payload',
+    'terminal-command-record', 'terminal-command-record', 'diagnostic']);
+  expect(lines[1]).toMatchObject({ taskId: 'task', purpose: 'conversation', transport: 'remote', truncated: false, totalBytes: 47 });
+  expect(lines[2]).toMatchObject({ purpose: 'compaction', truncated: true });
+  expect(lines[3]).toMatchObject({ terminalId: 'terminal-1', generation: 2, phase: 'start', command: 'df -h', taskId: 'task', hostId: 'host' });
+  expect(lines[4]).toMatchObject({ terminalId: 'terminal-1', phase: 'end', exitCode: 0 });
+  expect(lines[4]).not.toHaveProperty('taskId');
+  expect(lines[5]).toMatchObject({ event: 'terminal.state', terminalId: 'terminal-1', status: 'open' });
+  const text = JSON.stringify(lines);
+  expect(text).toContain('Use tools.');
+  expect(text).not.toMatch(/unlogged-payload|unrelated|secret-value-123/u);
 });

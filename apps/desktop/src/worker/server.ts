@@ -28,6 +28,7 @@ import { InputCommitClient } from './input-commit-client.js';
 import { OperationCommitClient } from './operation-commit-client.js';
 import { RequestBudgetClient } from './request-budget-client.js';
 import { createRemoteFileIo } from './remote-file-io.js';
+import { unreviewedMode } from './unreviewed-mode.js';
 
 export class WorkerServer {
   private readonly budget: RequestBudgetClient;
@@ -78,7 +79,8 @@ export class WorkerServer {
     });
     this.preparations = new MessagePreparations(this.budget, (event) => this.post({ event }));
     this.terminal = new TerminalManager({
-      command: (terminalId, generation, event) => this.post({ event: { type: 'terminal-command', terminalId, generation, ...event } }),
+      command: (terminalId, generation, event) => this.post({ event: { type: 'terminal-command', terminalId, generation,
+        taskId: this.terminal.taskOf(terminalId) ?? undefined, hostId: this.terminal.hostOf(terminalId) ?? undefined, ...event } }),
       cwd: (terminalId, directory) => this.post({ event: { type: 'terminal-cwd', terminalId, directory, updatedAt: Date.now() } }),
       data: (terminalId, data, operationId, mode) => this.post({ event: { type: 'terminal-data', terminalId, data, operationId, ...(mode ? { mode } : {}) } }),
       completed: (result) => {
@@ -126,7 +128,7 @@ export class WorkerServer {
         // Exit-0 evidence backfills tool readiness; dispatched mutations invalidate per fact type.
         this.environment.absorbCommandFacts(scope.hostId, scope.loginAs ?? scope.runAs, commandEnvironmentFacts(analysis,
           result, options, scope.loginAs ?? scope.runAs, Date.now()));
-      }));
+      }), { allowUnresolvedWrites: unreviewedMode });
   }
 
   private post(message: RuntimeMessage): void {
@@ -276,6 +278,7 @@ export class WorkerServer {
             },
             clearCredentials: () => this.commands.clearTask(call.task.id),
             diagnostic: (diagnostic) => this.send({ diagnostic: safeDiagnostic(diagnostic) }),
+            replay: (record) => this.post({ replay: record }),
             event: (event) => this.post({ event } as RuntimeMessage),
             requestApproval: (view) => this.requestApproval(view),
             cancelApproval: (id) => this.cancelApproval(id),

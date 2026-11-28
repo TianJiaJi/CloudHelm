@@ -37,6 +37,7 @@ export function eventDiagnostic(message: RuntimeMessage) {
       hostId: event.value.hostId, operationId: event.value.operationId, requestId: event.value.id, status: event.value.kind });
     case 'input-close': return safeDiagnostic({ event: 'authentication.close', requestId: event.id });
     case 'host-status': return safeDiagnostic({ event: 'host.status', hostId: event.hostId, status: event.status });
-    case 'terminal-state': return safeDiagnostic({ event: 'terminal.state', hostId: event.hostId, taskId: event.taskId, status: event.state });
+    case 'terminal-state': return safeDiagnostic({ event: 'terminal.state', terminalId: event.terminalId,
+      hostId: event.hostId, taskId: event.taskId, status: event.state });
   }
 }

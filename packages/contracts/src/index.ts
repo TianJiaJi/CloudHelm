@@ -504,7 +504,9 @@ export type AppEvent =
   | { type: 'agent-lifecycle'; taskId: string; value: import('./agent-lifecycle.js').AgentLifecycleObservation }
   | { type: 'terminal-cwd'; terminalId: string; directory: string; updatedAt: number }
   | { type: 'host-capability-observed'; value: HostCapabilityProfile }
-  | { type: 'terminal-command'; terminalId: string; generation: number; phase: 'start' | 'end' | 'unavailable'; command?: string; exitCode?: number }
+  | { type: 'terminal-command'; terminalId: string; generation: number; phase: 'start' | 'end' | 'unavailable'; command?: string; exitCode?: number;
+      /** Provenance for the local debug replay; absent on renderer-originated events. */
+      taskId?: string; hostId?: string }
   | { type: 'message-preparation'; requestId: string; referenceId?: string; status: 'checking' | 'compressing' | 'ready'; context?: ContextUsageView; summaryRequests?: { used: number; limit: 32 } }
   | { type: 'reasoning-progress'; taskId: string; value: ReasoningProgress | null }
   | { type: 'text-progress'; taskId: string; value: TextProgress | null }
@@ -552,6 +554,9 @@ export interface DesktopAPI {
   snapshot(): Promise<AppSnapshot>;
   /** Version of the packaged application, sourced from apps/desktop/package.json. */
   appVersion(): Promise<string>;
+  /** True while CLOUDHELM_UNREVIEWED=1 explicitly disables the review chain;
+   * safety controls render disabled until the switch is turned off. */
+  unreviewedSafety: boolean;
   addHost(host: HostDraft, credentials?: HostCredentialsPatch): Promise<HostView>;
   editHost(hostId: string, host: HostDraft, newSecret?: string, credentials?: HostCredentialsPatch): Promise<HostView>;
   testHostConnection(input: HostConnectionTestInput): Promise<HostConnectionTestResult>;
