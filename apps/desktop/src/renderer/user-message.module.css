@@ -1,6 +1,7 @@
-.message { position: relative; }
-.header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
-.header > strong { font-size: 11px; font-weight: 550; }
+.message.message { position: relative; width: fit-content; max-width: 88%; margin: 0 0 14px auto; padding: 6px 12px 10px; border: 1px solid var(--border); border-radius: 15px 15px 5px 15px; background: var(--raised); font-size: 13px; }
+.message:has(.editor) { width: 100%; max-width: 100%; }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; color: var(--muted); }
+.header > strong { font-size: 11px; font-weight: 600; }
 .actions { display: flex; align-items: center; gap: 3px; opacity: 0; pointer-events: none; }
 .message:hover .actions, .message:focus-within .actions { opacity: 1; pointer-events: auto; }
 .actions time { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; margin-right: 5px; white-space: nowrap; }

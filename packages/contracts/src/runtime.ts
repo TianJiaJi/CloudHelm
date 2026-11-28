@@ -64,10 +64,22 @@ export type RuntimeCall =
 
 export interface LogPage { text: string; nextCursor: number; more: boolean }
 
+/** Final model wire payload captured for the opt-in local debug replay.
+ * Never rendered, persisted to the app store, or forwarded to the renderer. */
+export interface ModelPayloadRecord {
+  taskId: string;
+  purpose: 'conversation' | 'compaction';
+  transport?: string;
+  payload: string;
+  truncated: boolean;
+  totalBytes: number;
+}
+
 export type RuntimeMessage =
   | import('./request-budget-runtime.js').BudgetRequestMessage
   | { budgetResult: import('./request-budget-runtime.js').BudgetResult }
   | { diagnostic: import('./diagnostics.js').DiagnosticRecord }
+  | { replay: ModelPayloadRecord }
   | { commitOperation: { id: string; value: OperationView } }
   | { operationCommitResult: { id: string; taskId: string; operationId: string; committed: boolean } }
   | { commitInput: { id: string; value: import('./conversation-input.js').StoredConversationInput } }

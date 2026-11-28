@@ -15,7 +15,7 @@ it.each(['pause', 'host-policy', 'conversation-policy', 'reviewer', 'model'] as 
     const review = vi.spyOn(AiRiskEvaluator.prototype, 'evaluate').mockImplementation(() => delayed);
     let requests = 0;
     const model = await openAiFixture(async () => ++requests === 1
-      ? { calls: [{ id: 'review', name: 'run_remote', arguments: { hostId: 'host', command: 'customctl inspect' } }] }
+      ? { calls: [{ id: 'review', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'customctl inspect' } }] }
       : { text: '旧审核已失效，不重试该操作。' });
     const task: TaskView = { id: 'review-task', goal: '检查状态', hostIds: ['host'], localScopes: [], status: 'draft',
       provider: 'cloudhelm-custom', modelId: 'fixture', requestCount: 0, requestLimit: 10, createdAt: 1, updatedAt: 1 };

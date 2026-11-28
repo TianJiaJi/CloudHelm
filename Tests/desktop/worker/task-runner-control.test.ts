@@ -38,7 +38,7 @@ async function setup(completeImmediately = true, command = 'df -h', repeat = fal
     requests++;
     if (requests === 1 || (repeat && requests === 2) || control.replayNext) {
       control.replayNext = false;
-      return { calls: [{ id: `disk-${requests}`, name: 'run_remote', arguments: { hostId: 'host', command } }] };
+      return { calls: [{ id: `disk-${requests}`, name: 'shell', arguments: { action: 'exec',  hostId: 'host', command } }] };
     }
     if (control.failResponse) return { error: 'model network failed after successful operation', status: 500 };
     await control.responseBarrier;

@@ -3,7 +3,7 @@ import type { DiagnosticEvent } from '@cloudhelm/core';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { utilityProcess, type UtilityProcess } from 'electron';
-import type { RuntimeCall, RuntimeMessage } from '@cloudhelm/contracts/runtime';
+import type { ModelPayloadRecord, RuntimeCall, RuntimeMessage } from '@cloudhelm/contracts/runtime';
 
 interface Pending {
   resolve(value: unknown): void;
@@ -21,6 +21,7 @@ export class RuntimeBridge {
     private readonly readLog: (taskId: string, operationId: string, cursor: number) => import('@cloudhelm/contracts/runtime').LogPage,
     private readonly onStopped: () => void = () => {},
     private readonly diagnostic: (event: DiagnosticEvent) => void = () => {},
+    private readonly replay: (record: ModelPayloadRecord) => void = () => {},
     private readonly requestBudget?: (command: unknown) => import('@cloudhelm/contracts').BudgetOutcome,
     private readonly commitOperation?: (operation: import('@cloudhelm/contracts').OperationView) => void,
     private readonly commitInput?: (value: import('@cloudhelm/contracts').StoredConversationInput) => void) {
@@ -55,6 +56,7 @@ export class RuntimeBridge {
   private receive(message: RuntimeMessage): void {
     if (this.closing || this.stopped) return;
     if ('diagnostic' in message) { this.diagnostic(message.diagnostic); return; }
+    if ('replay' in message) { this.replay(message.replay); return; }
     if ('budgetRequest' in message) {
       const query = message.budgetRequest;
       let result: import('@cloudhelm/contracts').BudgetOutcome;

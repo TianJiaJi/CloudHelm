@@ -72,17 +72,18 @@ export function PermissionPicker({ host, conversation, legacy, report }: {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const selectedMode = host ? conversation?.reviewModesByHost?.[host.id] ?? host.defaultMode : undefined;
+  const unreviewed = typeof window !== 'undefined' && window.cloudhelm?.unreviewedSafety === true;
   async function choose(mode: ReviewMode): Promise<void> {
-    if (!host || !conversation || savingRef.current || mode === selectedMode) return;
+    if (!host || !conversation || savingRef.current || mode === selectedMode || unreviewed) return;
     savingRef.current = true; setSaving(true);
     try { await capture(() => window.cloudhelm.updateConversationReviewMode(conversation.id, host.id, mode), report); }
     finally { savingRef.current = false; setSaving(false); }
   }
   return <div className={styles.permissionControl}>
       <button type="button" className={`${styles.permissionTrigger} ${selectedMode === 'permissive' ? styles.permissive : ''}`} aria-label={selectedMode ? `权限选择，当前 ${reviewLabel[selectedMode]}` : '未授权远端操作'}
-        aria-haspopup="menu" aria-expanded={!!permissions.anchor} disabled={!host || !conversation || legacy || host.archived || saving}
-        title={conversation ? '仅应用于当前对话的当前主机' : '新对话继承主机默认档位；发送后可切换当前对话的权限'} {...permissions.trigger}>
-        <Icon name="shield" size={13} /><span>{saving ? '更新中…' : selectedMode ? reviewLabel[selectedMode] : '未授权远端操作'}</span>
+        aria-haspopup="menu" aria-expanded={!!permissions.anchor} disabled={!host || !conversation || legacy || host.archived || saving || unreviewed}
+        title={unreviewed ? '免审模式已开启：安全审核已停用，档位切换不可用' : conversation ? '仅应用于当前对话的当前主机' : '新对话继承主机默认档位；发送后可切换当前对话的权限'} {...permissions.trigger}>
+        <Icon name="shield" size={13} /><span>{saving ? '更新中…' : unreviewed ? '免审模式' : selectedMode ? reviewLabel[selectedMode] : '未授权远端操作'}</span>
         {host && <Icon name="chevron" size={11} />}
       </button>
     {permissions.anchor && host && conversation && <MenuSurface anchor={permissions.anchor} label="权限选择" placement="above" align="start" className={styles.picker} close={permissions.close}>

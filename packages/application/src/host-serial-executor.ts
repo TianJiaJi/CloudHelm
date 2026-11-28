@@ -8,6 +8,13 @@ const unresolvedResult = (result: Pick<OperationResult, 'status' | 'effects'>): 
   result.status === 'unknown' || result.status === 'handed-over'
   || (result.status === 'failed' && result.effects !== 'none');
 
+/** Options for the cross-task host write lock; none of them weaken tracking bookkeeping. */
+export interface HostSerialExecutorOptions {
+  /** Unreviewed local-test mode (CLOUDHELM_UNREVIEWED=1): writes are no longer refused
+   *  while outcomes stay unresolved; the unsettled bookkeeping is still recorded. */
+  allowUnresolvedWrites?: boolean;
+}
+
 /**
  * Serializes Agent writes across tasks sharing one target host.
  *
@@ -33,8 +40,11 @@ export class HostSerialExecutor implements OperationExecutor {
   /** Hold raw exit observations until authentication/decorators finish validating the result. */
   private readonly backgroundObservations = new Map<string, OperationResult | undefined>();
   private readonly unsettled = new Map<string, Map<string, Promise<'exited' | 'unknown'> | null>>();
+  private readonly allowUnresolvedWrites: boolean;
 
-  constructor(private readonly downstream: OperationExecutor) {}
+  constructor(private readonly downstream: OperationExecutor, options: HostSerialExecutorOptions = {}) {
+    this.allowUnresolvedWrites = options.allowUnresolvedWrites === true;
+  }
   get supportsFileTransactions(): boolean { return this.downstream.supportsFileTransactions === true; }
 
   bindRiskDomains(bindings: readonly HostRiskBinding[]): void {
@@ -74,6 +84,7 @@ export class HostSerialExecutor implements OperationExecutor {
   }
 
   canControlOperation(hostId: string, operationId: string): boolean {
+    if (this.allowUnresolvedWrites) return true;
     const peers = [...this.domains.peers(hostId)];
     if (peers.some((id) => this.tails.has(id))) return false;
     const pending = peers.flatMap((id) => [...this.unsettled.get(id) ?? []].map(([operationId, completion]) => ({ hostId: id, operationId, completion })));
@@ -136,7 +147,7 @@ export class HostSerialExecutor implements OperationExecutor {
           stdoutTail: 'Authorization expired while waiting for the host write lock; no operation was sent' };
       }
       const unresolvedPeers = [...this.domains.peers(hostId)].filter((id) => this.unsettled.has(id));
-      if (unresolvedPeers.length && !options?.readOnly) {
+      if (!this.allowUnresolvedWrites && unresolvedPeers.length && !options?.readOnly) {
         // A tracked, still-alive background job is a running resource, not an unknown
         // outcome. Both keep the write lock (a background marker is never permission),
         // but they need different next actions: wait for it to finish, or verify what

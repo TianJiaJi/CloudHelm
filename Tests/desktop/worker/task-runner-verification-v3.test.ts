@@ -12,20 +12,20 @@ const task = (): TaskView => ({ id: 'triangle', goal: '运行已有脚本并检�
   provider: 'cloudhelm-custom', modelId: 'fixture', requestCount: 0, requestLimit: 100, createdAt: 1, updatedAt: 1 });
 const channel: RawTerminal = { write() { throw new Error('No real SSH or ordinary shell input'); }, resize() {}, close() {}, onData() {}, onClose() {} };
 
-it.each(['passed', 'wrong-output', 'truncated', 'no-notes'] as const)('finishes %s without report repair loops or replaying a command', async (scenario) => {
+it('finishes an observed run without report repair loops or replaying a command', async () => {
   let requests = 0;
-  const expected = '*\n**\n***\n'; const output = scenario === 'wrong-output' ? 'wrong\n' : expected;
+  const output = '*\n**\n***\n';
   const fixture = await openAiFixture(async (request) => {
     requests++;
     expect(request.tools!.some((tool) => tool.function.name === 'submit_verification')).toBe(false);
-    if (requests === 1) return { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: 'host', command: 'python3 /srv/test.py',
-      ...(scenario !== 'no-notes' ? { outputExpectation: { expectedOutput: expected } } : {}) } }] };
+    if (requests === 1) return { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec', hostId: 'host',
+      command: 'python3 /srv/test.py' } }] };
     return { text: '根据已有记录说明输出结果和影响限制，不再重复运行。' };
   });
   const view = task(); const events: Parameters<TaskSignals['event']>[0][] = [];
   const terminal = new TerminalManager({ data() {}, state() {} });
   const execute = vi.fn(async (operation: { id: string }) => ({ operationId: operation.id, status: 'succeeded' as const,
-    exitCode: 0, stdoutTail: output, outputCapture: { totalChars: output.length, tailChars: output.length, truncated: scenario === 'truncated' } }));
+    exitCode: 0, stdoutTail: output, outputCapture: { totalChars: output.length, tailChars: output.length, truncated: false } }));
   const runner = new TaskRunner(view, [host], { provider: 'cloudhelm-custom', modelId: 'fixture', apiKey: 'fixture-only', baseUrl: fixture.baseUrl },
     [], terminal, { execute }, async () => terminal.open(host.id, channel, view.id, '/srv'),
     { event: (event) => events.push(structuredClone(event)), requestApproval: async () => true, cancelApproval() {} });
@@ -36,8 +36,7 @@ it.each(['passed', 'wrong-output', 'truncated', 'no-notes'] as const)('finishes 
     expect(requests).toBe(2);
     expect(view.status).toBe('answered'); expect(view.resumeReason).toBeUndefined();
     expect(view.report?.facts).toMatchObject({ execution: 'succeeded', impact: 'not-assessed',
-      goals: scenario === 'passed' ? 'passed' : scenario === 'wrong-output' ? 'failed' : scenario === 'truncated' ? 'inconclusive' : 'execution-observed',
-      registration: 'automatic' });
+      goals: 'execution-observed', registration: 'automatic' });
     expect(view.verificationRound).toMatchObject({ closed: true, operationIds: expect.any(Array) });
     expect(view.verificationRound?.operationIds).toHaveLength(1);
     await expect(runner.resume()).rejects.toThrow('没有可自动继续');

@@ -60,15 +60,15 @@ async function setup(authMode: 'success' | 'cancel' | 'reject' = 'success', unkn
     if (request.review) throw new Error('Recognized metadata queries must use the existing low-risk policy');
     expect(JSON.stringify(request.messages)).not.toContain(password);
     expect(JSON.stringify(request.messages)).not.toContain('synthetic-wrong-password');
-    if (++requests === 1) return { calls: [{ id: 'images', name: 'run_remote', arguments: { hostId: 'host', command: images } }] };
+    if (++requests === 1) return { calls: [{ id: 'images', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: images } }] };
     if (requests === 2) {
       const feedback = fixtureMessageText(request.messages.find((message) => message.tool_call_id === 'images')!);
-      expect(feedback).toContain('Effects: none');
-      expect(feedback).toContain('no prior-effects verification is needed');
-      return { calls: [{ id: 'sudo-images', name: 'run_remote', arguments: { hostId: 'host', command: sudoImages } }] };
+      expect(feedback).toContain('"status":"done"'); expect(feedback).toContain('"exitCode":1');
+      expect(feedback).toContain('permission denied');
+      return { calls: [{ id: 'sudo-images', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: sudoImages } }] };
     }
     if (authMode !== 'success' || unknown) throw new Error('A control stop must not request another model response');
-    if (requests === 3) return { calls: [{ id: 'containers', name: 'run_remote', arguments: { hostId: 'host', command: containers } }] };
+    if (requests === 3) return { calls: [{ id: 'containers', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: containers } }] };
     expect(requests).toBe(4);
     return { text: '发现 nginx 镜像，web 容器正在使用它。镜像创建时间不等于拉取时间。' };
   });

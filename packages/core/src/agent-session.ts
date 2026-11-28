@@ -34,8 +34,11 @@ export interface SessionText {
   /** Provenance from the native entry, not inferred from its displayed text. */
   source?: 'input' | 'clarification' | 'assistant';
   clarificationToolCallId?: string;
+  inputMode?: 'steer' | 'followUp';
   document?: import('./message-content.js').MessageDocument;
   reasoning?: ReasoningView;
+  streamId?: string;
+  responseStatus?: 'interrupted';
   entryId: string; role: 'user' | 'agent' | 'system'; text: string; createdAt: number;
   model?: { provider: string; modelId: string };
 }
@@ -47,6 +50,14 @@ export interface SessionUsage {
   model: { provider: string; modelId: string }; usedTokens: number | null; contextWindow: number | null;
   source: 'provider' | 'estimate' | 'unknown'; updatedAt: number;
 }
+/** Final wire payload capture for the opt-in local debug replay; secrets are redacted at write time. */
+export interface ModelPayloadCapture {
+  purpose: 'conversation' | 'compaction';
+  transport?: string;
+  payload: string;
+  truncated: boolean;
+  totalBytes: number;
+}
 export type SessionEvent =
   | { type: 'lifecycle'; value: import('./agent-lifecycle.js').AgentLifecycleObservation }
   | { type: 'reasoning-progress'; value: ReasoningProgress | null }
@@ -55,6 +66,7 @@ export type SessionEvent =
   | { type: 'thinking'; value: ThinkingView }
   | { type: 'text'; value: SessionText }
   | { type: 'usage'; value: SessionUsage }
+  | { type: 'model-payload'; value: ModelPayloadCapture }
   | { type: 'tool-start'; id: string; name: string; args: unknown; parentToolCallId?: string }
   | { type: 'tool-end'; id: string; name: string; isError: boolean; parentToolCallId?: string; durationMs?: number }
   | { type: 'response'; attempt?: ModelRequestAttempt; status?: string; error?: string }
@@ -68,6 +80,10 @@ export interface SessionOptions {
   /** Validates bounded query-cache references only; never grants tool execution. */
   queryReferenceAllowed?(id: string): boolean;
   thinkingLevel?: ThinkingLevel; profile: SessionProfile; systemPrompt: string; tools: BusinessTool[];
+  /** Exact immutable prefix already present in every systemPrompt projection.
+   * The adapter inserts its fixed guidance here, before the dynamic remainder.
+   * A mismatch fails closed; this boundary is backend-owned, never parsed from chat. */
+  systemPromptPrefix?: string;
   /** Backend-owned, per-request system prompt projection; never derive it from conversation messages. */
   currentSystemPrompt?(): string;
   clarification: ClarificationPort; storage?: SessionStorage;

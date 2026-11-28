@@ -90,6 +90,8 @@ export function RecoveryCard({ snapshot, hostId, conversation, report }: {
   snapshot: AppSnapshot; hostId: string; conversation?: TaskView; report(error: string): void;
 }): React.JSX.Element | null {
   if (!conversation) return null;
+  // Unreviewed mode disables the whole review chain; the recovery card has nothing to arbitrate.
+  if (typeof window !== 'undefined' && window.cloudhelm?.unreviewedSafety === true) return null;
   const current = snapshot.operations.filter((item) => item.taskId === conversation.id && item.hostId === hostId
     && item.failureKind === 'unresolved-prior-operation').at(-1);
   const domainOperations = snapshot.operations.filter((item) => sharesHostRiskDomain(snapshot.hostRiskBindings, item.hostId, hostId));

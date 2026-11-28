@@ -1,6 +1,7 @@
 import type { SafetyGate } from '@cloudhelm/application';
 import type { OperationScope, PrivilegeMethod, ProposedOperation } from '@cloudhelm/core';
 import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
+import type { PublishPackageView } from '@cloudhelm/contracts';
 
 export type ElevationRoute = 'sudo' | 'su';
 export interface ElevationChoice {
@@ -11,6 +12,11 @@ export interface ElevationChoice {
 
 export interface PrivilegedTaskAccess {
   selectElevation?(host: RuntimeHost, operation: ElevationChoice, signal?: AbortSignal): Promise<ElevationRoute | null>;
+  elevationConnectionGeneration?(hostId: string): number;
+  previewPublishPackage?(host: RuntimeHost, plan: PublishPackageView, signal: AbortSignal): Promise<boolean>;
+  openPublishCredentials?(host: RuntimeHost, plan: PublishPackageView, signal: AbortSignal, current: () => boolean):
+    { signal: AbortSignal; close(): void } | undefined;
+  revokePublishCredentials?(): void;
   request(host: RuntimeHost, command: string, cwd: string, reason: string, goal: string,
     gate: SafetyGate, signal?: AbortSignal, intent?: OperationScope['intent'], method?: PrivilegeMethod): Promise<
       { sessionId: string; method: 'ssh' | 'su'; runAs: 'root' }

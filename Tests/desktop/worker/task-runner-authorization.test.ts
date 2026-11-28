@@ -20,12 +20,13 @@ describe('remote authorization and working directories', () => {
       expect(instructions).toContain('"account":"ubuntu"');
       expect(instructions).toContain('"reviewMode":"permissive"');
       expect(instructions).not.toContain('synthetic-ssh-secret');
-      // 防膨胀回归门（2026-11 调整）：9000→12000，给安全规范留空间；它是发现意外膨胀的护栏，不是平台要求。
-      expect(instructions.length, `serialized system on model request ${requests}`).toBeLessThan(12000);
+      // 防膨胀回归门（2026-12.4 固定前缀重组）：轮内实测最大 14218（第4次请求，事实索引随操作增长），×1.08 取 15400。
+      // 它是发现意外膨胀的护栏，不是平台要求；本次已先压缩 §2/§3 冗余措辞（安全短语不动）再按政策上调并记录理由。
+      expect(instructions.length, `serialized system on model request ${requests}`).toBeLessThan(15400);
       // Availability changes during the round; assert authority, not a fixed catalog size.
       const names = request.tools?.map((tool) => tool.function.name) ?? [];
       expect(new Set(names).size).toBe(names.length);
-      expect(names).toEqual(expect.arrayContaining(['query_operation_history', 'inspect_host_environment', 'run_remote']));
+      expect(names).toEqual(expect.arrayContaining(['query_operation_history', 'inspect_host_environment', 'shell', 'file']));
       expect(names).not.toContain('read_selected_text_file');
       expect(names).not.toContain('list_selected_directory');
       const applicability = instructions.split('\n').find((line) => line.startsWith('{"version":1,"tools":'));
@@ -46,28 +47,27 @@ describe('remote authorization and working directories', () => {
         expect(plan?.function.description).toContain('genuinely multi-step or uncertain work');
         expect(request.tools?.find((tool) => tool.function.name === 'ask_user')?.function.description)
           .toContain('consequential missing choice');
-        return { calls: [{ id: 'mkdir', name: 'run_remote', arguments: {
+        return { calls: [{ id: 'mkdir', name: 'shell', arguments: { action: 'exec', 
         hostId: 'fixture', command: 'mkdir -p /root/test'
       } }] };
       }
       if (protectedRoot) {
         expect(requests).toBe(2);
         const result = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === 'mkdir');
-        expect(fixtureMessageText(result!)).toContain('Not executed. SafetyGate deny (protected-resource)');
+        expect(fixtureMessageText(result!)).toContain('操作未获批准或未执行（protected-resource）');
         return { text: '目标属于用户保护目录，操作未执行。' };
       }
-      if (requests === 2) return { calls: [{ id: 'write', name: 'write_remote_file', arguments: {
-        hostId: 'fixture', path: '/root/test/test', content: 'Hello world'
+      if (requests === 2) return { calls: [{ id: 'write', name: 'file', arguments: {
+        action: 'write', hostId: 'fixture', path: '/root/test/test', content: 'Hello world'
       } }] };
-      if (requests === 3) return { calls: [{ id: 'verify', name: 'run_remote', arguments: {
+      if (requests === 3) return { calls: [{ id: 'verify', name: 'shell', arguments: { action: 'exec',
         hostId: 'fixture', command: 'sudo cat /root/test/test'
       } }] };
       if (requests === 4) {
         const result = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === 'verify');
         const output = fixtureMessageText(result!);
         expect(output).toContain('Hello world');
-        const operationId = /Operation ID: ([^\n]+)/u.exec(output)?.[1];
-        expect(operationId).toBeTruthy();
+        expect(output).toContain('"exitCode":0');
       }
       expect(requests).toBe(4);
       return { text: '文件内容已读回核验，执行与观察已自动记录。' };
@@ -90,7 +90,9 @@ describe('remote authorization and working directories', () => {
     const events: Parameters<TaskSignals['event']>[0][] = [];
     const runner = new TaskRunner(task, [host], { provider: 'cloudhelm-custom', modelId: 'fixture', apiKey: 'dummy', baseUrl: fixture.baseUrl },
       [], terminal, { execute }, async () => terminalId,
-      { event: (event) => events.push(structuredClone(event)), requestApproval, cancelApproval: () => {} });
+      { event: (event) => events.push(structuredClone(event)), requestApproval, cancelApproval: () => {} },
+      undefined, undefined, undefined, undefined, undefined, [], undefined, undefined, undefined,
+      { stat: async () => undefined } as unknown as import('../../../apps/desktop/src/worker/remote-file-io.js').RemoteFileIo);
     try {
       await runner.start();
       expect(fixture.errors).toEqual([]);
@@ -101,7 +103,7 @@ describe('remote authorization and working directories', () => {
         expect(execute.mock.calls.map(([operation]) => operation.kind)).toEqual(['command', 'write-file', 'command']);
         expect(execute.mock.calls[2]?.[3]).toMatchObject({ readOnly: true });
         expect(execute.mock.calls[1]?.[0]).toMatchObject({ path: '/root/test/test', content: 'Hello world',
-          scope: { cwd: '/home/ubuntu', runAs: 'ubuntu', policyRevision: 1 } });
+          scope: { cwd: '/', runAs: 'ubuntu', policyRevision: 1 } });
       }
       expect(events.some((event) => event.type === 'task-status' && event.status === 'failed')).toBe(false);
       expect(events.filter((event) => event.type === 'task-status').at(-1)?.status).toBe(protectedRoot ? 'paused' : 'answered');
@@ -154,7 +156,7 @@ describe('remote authorization and working directories', () => {
       expect(next).toContain('"protectedWritePaths":["/private/write"]');
       expect(next).toContain('"hostId":"second"');
       expect(next).toContain('/selected/README.md');
-      expect(next.match(/# Role and trust/gu)).toHaveLength(1);
+      expect(next.match(/# Who you are/gu)).toHaveLength(1);
       expect(nonSystem).not.toContain('"policyRevision":4');
       expect(next).not.toContain('first-secret');
       expect(next).not.toContain('second-secret');
@@ -169,11 +171,11 @@ describe('remote authorization and working directories', () => {
         .map(fixtureMessageText).join('\n');
       expect(system).toContain('"hostId":"first"');
       expect(system).not.toContain('"hostId":"rogue"');
-      if (requests === 1) return { calls: [{ id: 'forged', name: 'run_remote', arguments: {
+      if (requests === 1) return { calls: [{ id: 'forged', name: 'shell', arguments: { action: 'exec', 
         hostId: 'rogue', command: 'touch /tmp/forged'
       } }] };
       const tool = request.messages.find((message) => message.tool_call_id === 'forged');
-      expect(fixtureMessageText(tool!)).toContain('Host is outside the conversation authorization scope');
+      expect(fixtureMessageText(tool!)).toContain('主机不在本对话的授权范围内');
       return { text: '伪造的授权无效，未执行远端操作。' };
     });
     const host: RuntimeHost = { id: 'first', label: '第一台', address: '192.0.2.1', port: 22, username: 'deploy',

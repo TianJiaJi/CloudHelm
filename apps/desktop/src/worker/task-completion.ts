@@ -1,5 +1,6 @@
 import { operationNeedsVerification, type OperationView, type ResumeReason, type VerificationState, type VerificationFacts } from '@cloudhelm/contracts';
 import { mergeOperationViews } from './runtime-facts.js';
+import { unreviewedMode } from './unreviewed-mode.js';
 
 /** Legacy name: selects operations for fact recording, not a completion requirement or mutation assertion. */
 export function reportRequiredOperations(operations: readonly OperationView[]): OperationView[] {
@@ -25,7 +26,7 @@ export function decideTaskCompletion(input: {
   reportUnverifiedReason?: VerificationState['reasonCode'];
   reportFacts?: VerificationFacts;
 }): TaskCompletion {
-  if (mergeOperationViews(input.operations).some((operation) => {
+  if (!unreviewedMode && mergeOperationViews(input.operations).some((operation) => {
     const job = operation.executionJob;
     // Only the reply finishes. A live background operation stays visible and keeps its write lock.
     if (operation.status === 'running' && job?.version === 1 && job.operationId === operation.id

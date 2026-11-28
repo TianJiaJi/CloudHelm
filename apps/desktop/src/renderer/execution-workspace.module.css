@@ -6,11 +6,11 @@
 .row p { margin: 4px 0; white-space: pre-wrap; }
 .row small, .note { opacity: .75; line-height: 1.5; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.panel button, .mode select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 5px; padding: 4px 7px; }
+.queue { color: var(--muted); font-size: 12px; margin: 3px 0 8px; overflow-wrap: anywhere; }
+.queue > details > summary { width: fit-content; padding: 4px 5px; border-radius: 6px; cursor: pointer; }
+.queue > details > summary:hover { background: var(--accentSoft); color: var(--text); }
+.panel button, .queue button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 5px; padding: 4px 7px; }
 .panel button:disabled { opacity: .5; cursor: default; }
-.mode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 12px; font-size: 12px; }
-.mode select { min-width: 0; max-width: 100%; flex: 1; }
-.mode option { color: CanvasText; background: Canvas; }
 .log { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font-size: 11px; }
 .panel summary { cursor: pointer; padding: 6px 0; }
 .child { margin-left: 12px; border-left: 2px solid var(--border); padding-left: 8px; }

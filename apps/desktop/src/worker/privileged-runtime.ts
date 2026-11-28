@@ -2,18 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { PrivilegedSessions, type SafetyGate, type TerminalManager } from '@cloudhelm/application';
 import { BashAnalyzer, SshAuthenticationError, SshTransport } from '@cloudhelm/adapters';
 import { NativeSessionTerminal } from '@cloudhelm/adapters';
-import { PrivilegeError, sudoContextCommand, type PrivilegeMethod } from '@cloudhelm/core';
+import { PrivilegeError, redactOutput, sudoContextCommand, type PrivilegeMethod } from '@cloudhelm/core';
 import type { CommandExecutionOptions, ExecutionFailureFact, ExecutionOptions, OperationExecutor, OperationResult, OperationIntent, ProposedOperation, RawTerminal } from '@cloudhelm/core';
-import type { InputRequestView } from '@cloudhelm/contracts';
+import type { InputRequestView, PublishPackageView } from '@cloudhelm/contracts';
 import { runtimeSshCredentials } from '@cloudhelm/contracts/runtime';
 import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
 import type { PrivilegedTaskAccess } from './privileged-access.js';
+import type { PublishPackageCredentials } from './publish-package-credentials.js';
 import { FileOperationExecutor } from './file-operation-executor.js';
 import { SudoSessionCredentials } from './privileged-sudo-credentials.js';
 
 class DeferredTerminal implements RawTerminal {
   target?: RawTerminal;
-  private data = (_value: string) => {};
+  private data = (_value: string, _mode?: 'pipe') => {};
   private display = (_value: string) => {};
   private failure = (_failure: ExecutionFailureFact) => {};
   private exit = (_value: number | undefined) => {};
@@ -28,7 +29,7 @@ class DeferredTerminal implements RawTerminal {
     target.onProcessStarted?.(this.started);
     target.onExecutionFailure?.(this.failure); target.onExit?.(this.exit); target.onAuthentication?.(this.authentication); target.onClose(() => this.finishClose());
   }
-  onData(listener: (value: string) => void): void { this.data = listener; }
+  onData(listener: typeof this.data): void { this.data = listener; }
   onDisplay(listener: (value: string) => void): void { this.display = listener; }
   onExecutionFailure(listener: typeof this.failure): void { this.failure = listener; }
   onExit(listener: (value: number | undefined) => void): void { this.exit = listener; }
@@ -60,6 +61,7 @@ interface Entry {
 }
 interface Dependencies {
   terminal: TerminalManager; ssh: SshTransport; ordinary: OperationExecutor;
+  publishCredentialPilot?: { fingerprint: string; credentials: PublishPackageCredentials };
   jump(host: RuntimeHost): RuntimeHost | undefined;
   input(request: Omit<InputRequestView, 'id' | 'expiresAt'>, signal: AbortSignal): Promise<string | null>;
 }
@@ -75,6 +77,15 @@ export class PrivilegedRuntime implements OperationExecutor {
   forTask(taskId: string): PrivilegedTaskAccess {
     return {
       selectElevation: (host, operation, signal) => this.selectElevation(taskId, host, operation, signal),
+      elevationConnectionGeneration: (hostId) => this.deps.ssh.connectionGeneration(hostId),
+      previewPublishPackage: (host, plan, signal) => this.previewPublishPackage(taskId, host, plan, signal),
+      openPublishCredentials: (host, plan, signal, current) => {
+        const pilot = this.deps.publishCredentialPilot;
+        if (!pilot || host.fingerprint !== pilot.fingerprint) return undefined;
+        return pilot.credentials.open({ taskId, hostId: host.id, loginAs: host.username,
+          connectionGeneration: this.deps.ssh.connectionGeneration(host.id), current }, plan, signal);
+      },
+      revokePublishCredentials: () => this.deps.publishCredentialPilot?.credentials.revokeTask(taskId),
       request: (host, command, cwd, reason, goal, gate, signal, intent, method) => this.request(taskId, host, command, cwd, reason, goal, gate, signal, intent, method),
       prepare: async (operation) => { if (operation.scope.taskId !== taskId) throw new Error('Context outside task'); return this.prepare(operation); },
       sudoContexts: () => [...this.entries.values()].flatMap((entry) => {
@@ -106,6 +117,28 @@ export class PrivilegedRuntime implements OperationExecutor {
     };
   }
 
+  private async previewPublishPackage(taskId: string, host: RuntimeHost, plan: PublishPackageView, signal: AbortSignal): Promise<boolean> {
+    if (this.requesting.has(taskId)) throw new Error('Privileged confirmation already pending');
+    signal.throwIfAborted();
+    const controller = new AbortController();
+    const first = plan.files[0];
+    if (!first || plan.files.length !== 2) return false;
+    this.requesting.set(taskId, controller);
+    const accept = '查看后继续逐项审核';
+    const lifetime = AbortSignal.any([signal, controller.signal]);
+    try {
+      const answer = await this.deps.input({ taskId, hostId: host.id, operationId: first.operationIds[0], kind: 'confirmation',
+        title: '特权发布工作包 · 只新建', choices: [accept],
+        explanation: ['两项按顺序执行，每项分别暂存、建立候选、提交并回读。任一步失败或结果不明即停止，不回滚、不重发。',
+          ...plan.files.map((file, i) => `${i + 1}. ${redactOutput(file.path)} · ${file.bytes} 字节 · ${file.owner} ${file.mode}\nSHA-256：${file.sha256}`),
+          '继续只表示确认查看清单，不是操作批准。每步仍独立审核，密码只在私有认证窗口输入。'].join('\n') }, lifetime);
+      lifetime.throwIfAborted();
+      return answer === accept;
+    } finally {
+      if (this.requesting.get(taskId) === controller) this.requesting.delete(taskId);
+    }
+  }
+
   private async selectElevation(taskId: string, host: RuntimeHost,
     operation: import('./privileged-access.js').ElevationChoice, signal?: AbortSignal): Promise<import('./privileged-access.js').ElevationRoute | null> {
     if (this.requesting.has(taskId)) throw new Error('Root route confirmation already pending');
@@ -118,7 +151,7 @@ export class PrivilegedRuntime implements OperationExecutor {
     try {
       const choice = await this.deps.input({ taskId, hostId: host.id, operationId: operation.operationId, kind: 'confirmation',
         title: '确认本次操作的提权方式', choices: ['使用 sudo', '通过 su 切换 root'],
-        explanation: `主机：${host.label}\n目录：${operation.cwd}\n待审核操作：${operation.command.slice(0, 400)}\n只选择执行路线，不批准执行。su 通常需要 root 密码；密码只在后续私有认证窗口输入。` }, controller.signal);
+        explanation: `主机：${host.label}\n目录：${operation.cwd}\n待审核操作：${operation.command.slice(0, 400)}\n只选择执行路线，不批准执行。选择 su 后，本轮在同一主机及控制状态下会记住路线；每项仍独立审核，密码只在对应的私有认证窗口输入，不会记住。停止本轮可清除路线。` }, controller.signal);
       controller.signal.throwIfAborted();
       if (generation !== this.deps.ssh.connectionGeneration(host.id)) throw new Error('SSH connection changed during route confirmation');
       return choice === '使用 sudo' ? 'sudo' : choice === '通过 su 切换 root' ? 'su' : null;
@@ -141,9 +174,12 @@ export class PrivilegedRuntime implements OperationExecutor {
       const probeId = randomUUID();
       const sourceGeneration = this.deps.ssh.connectionGeneration(host.id);
       const choice = await this.deps.input({ taskId, hostId: host.id, operationId: probeId, kind: 'confirmation',
-        title: '确认提权方式（默认 sudo）', choices: method === 'ssh' ? ['SSH 登录 root'] : method === 'su' ? ['通过 su 切换 root'] : ['使用 sudo（推荐）', 'SSH 登录 root', '通过 su 切换 root'],
+        title: method === 'ssh' ? '确认 root SSH 通道' : method === 'su' ? '确认通过 su 切换 root' : '确认提权方式（默认 sudo）',
+        choices: method === 'ssh' ? ['SSH 登录 root'] : method === 'su' ? ['通过 su 切换 root'] : ['使用 sudo（推荐）', 'SSH 登录 root', '通过 su 切换 root'],
         explanation: method === 'su'
           ? `主机：${host.label}（${host.address}:${host.port}）\n原因：${reason}\n目录：${cwd}\n待执行操作：${command}\n通过 su 逐条提权：不创建通用 root Shell；每条操作独立审核、独立认证，root 密码仅进入该次操作的受控标记窗口。直接 su 通常需要 root 密码，不是登录用户的 sudo 密码。不知道 root 密码请取消。`
+          : method === 'ssh'
+          ? `主机：${host.label}（${host.address}:${host.port}）\n原因：${reason}\n目录：${cwd}\n待执行操作：${command}\n本次 root 通道仅支持 root SSH 登录：该工具的远端读取走 SFTP，sudo/su 无法提升 SFTP。root SSH 须服务器允许；凭据只在私有认证窗口输入，不创建通用 root Shell，不执行上述操作或探测权限。不知道 root 密码请取消。所有后续操作仍逐条审核。`
           : `主机：${host.label}（${host.address}:${host.port}）\n原因：${reason}\n目录：${cwd}\n待执行操作：${command}\n默认 sudo 逐条提权，不创建通用 root Shell，不执行上述操作或探测权限。root SSH须服务器允许；直接su通常需要root密码，不是登录用户的sudo密码。不知道root密码请选择sudo或取消。所有后续操作仍逐条审核。` }, controller.signal);
       controller.signal.throwIfAborted();
       if (!['使用 sudo（推荐）', 'SSH 登录 root', '通过 su 切换 root'].includes(choice ?? '')) throw new PrivilegeError({ method, stage: 'preparation', code: 'cancelled', source: 'transport', businessCommand: 'not-started', recovery: 'user-action' });
@@ -201,6 +237,17 @@ export class PrivilegedRuntime implements OperationExecutor {
       signal?.removeEventListener('abort', abort);
       if (this.requesting.get(taskId) === controller) this.requesting.delete(taskId);
     }
+  }
+
+  /** Root-SFTP scope for confirmed ssh-mode sessions only (sudo sessions never
+   * elevate SFTP, su is stateless). Validates the grant before every use. */
+  rootSftp<T>(taskId: string, sessionId: string, hostId: string,
+    work: (sftp: import('ssh2').SFTPWrapper, assertActive: () => void) => Promise<T>): Promise<T> {
+    const entry = this.entries.get(sessionId);
+    if (!entry || entry.taskId !== taskId || entry.host.id !== hostId || entry.mode !== 'ssh' || !entry.ssh)
+      throw new Error('Confirmed root SSH session unavailable');
+    this.grants.get(sessionId, taskId, hostId);
+    return entry.ssh.withSftpSession(hostId, work);
   }
 
   private async prepare(operation: ProposedOperation): Promise<ProposedOperation> {
@@ -299,6 +346,7 @@ export class PrivilegedRuntime implements OperationExecutor {
     entry.ssh?.close();
   }
   private closeTask(taskId: string): void {
+    this.deps.publishCredentialPilot?.credentials.revokeTask(taskId);
     this.requesting.get(taskId)?.abort();
     for (const entry of this.entries.values()) if (entry.taskId === taskId) this.close(entry.id);
     this.grants.closeTask(taskId);

@@ -42,11 +42,12 @@ it.each(['evidence', 'risk-accepted', 'acceptance-race'] as const)('restores %s 
         expect(context).toContain('"status":"unknown"');
         return { text: '原结果仍不确定，您已接受该风险；没有将其当作成功，也没有重放命令。' };
       }
-      return { calls: [{ id: 'check', name: 'run_remote', arguments: { hostId: 'host', command: 'stat /tmp/config' } }] };
+      return { calls: [{ id: 'check', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'stat /tmp/config' } }] };
     }
     if (requests === 2) {
-      const observation = fixtureMessageText(messages.find((message) => message.tool_call_id === 'check')!);
-      checkId = observation.match(/Operation ID: ([^\n]+)/u)![1]!;
+      // The shell exec result carries no Operation ID (backend-owned identifier);
+      // the recorded operation event is the authoritative source for evidence.
+      checkId = events.filter((event) => event.type === 'operation').at(-1)!.value.id;
       return { calls: [{ id: 'resolve', name: 'record_reconciled_result', arguments: { operationId: 'original',
         evidenceOperationIds: [checkId], outcome: 'succeeded', explanation: '通过现有stat只读检查确认目标文件已经存在。' } }] };
     }

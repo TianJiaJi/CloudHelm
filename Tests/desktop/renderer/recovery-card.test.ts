@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { AppSnapshot, OperationView } from '@cloudhelm/contracts';
@@ -106,4 +106,14 @@ it('does not treat a completed read-only query or proposed command as a new lock
   expect(render(data)).toBe('');
   data.operations.push({ ...blocked, id: 'proposed', status: 'proposed', failureKind: undefined });
   expect(render(data)).toBe('');
+});
+
+it('renders nothing while unreviewed mode explicitly disables the review chain', () => {
+  const data = snapshot([original, blocked]);
+  vi.stubGlobal('window', { cloudhelm: { unreviewedSafety: true } });
+  try {
+    expect(render(data)).toBe('');
+    vi.stubGlobal('window', { cloudhelm: { unreviewedSafety: false } });
+    expect(render(data)).toContain('本次写入暂未发送');
+  } finally { vi.unstubAllGlobals(); }
 });

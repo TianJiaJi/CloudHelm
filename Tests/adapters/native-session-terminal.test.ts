@@ -36,8 +36,12 @@ const channel = (password?: string) => {
 
 describe('native session terminal', () => {
   it('dispatches reviewed commands verbatim on a root-login session without any credential flow', async () => {
-    const f = fixture(undefined);
+    const f = fixture(undefined, ({ hooks }) => {
+      hooks.stdout(Buffer.from('started\n'));
+      hooks.stderr(Buffer.from('note\r\n'));
+    });
     await f.terminal.execute('systemctl restart nginx', '/srv', () => true);
+    expect(f.data.mock.calls).toEqual([['started\n', 'pipe'], ['note\r\n', 'pipe']]);
     expect(f.dispatches).toHaveLength(1);
     expect(f.dispatches[0]!.input).toMatchObject({ command: 'systemctl restart nginx', cwd: '/srv' });
     expect(f.dispatches[0]!.written).toEqual([]);

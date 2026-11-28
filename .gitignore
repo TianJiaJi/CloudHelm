@@ -133,3 +133,5 @@ secrets.json
 credentials.json
 .service-account.json
 plans/*
+Tests/adapters/fixtures/g4-legacy/*.sqlite-shm
+Tests/adapters/fixtures/g4-legacy/*.sqlite-wal

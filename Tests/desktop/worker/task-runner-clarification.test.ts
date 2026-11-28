@@ -9,7 +9,7 @@ async function setup(mixed = false, reverse = false) {
   const fixture = await openAiFixture(async () => {
     if (++count > 1) return { text: '将按你的选择继续。' };
     const calls = [{ id: 'question', name: 'ask_user', arguments: { questions: [{ id: 'scope', prompt: '选择部署环境', options: [{ value: 'test', label: '测试', recommended: true }, { value: 'prod', label: '生产' }] }] } }];
-    if (mixed) calls.push({ id: 'write', name: 'run_remote', arguments: { hostId: 'host', command: 'touch /srv/changed' } } as unknown as typeof calls[number]);
+    if (mixed) calls.push({ id: 'write', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'touch /srv/changed' } } as unknown as typeof calls[number]);
     return { calls: reverse ? calls.reverse() : calls };
   });
   const task: TaskView = { id: 'clarification-task', goal: '帮我部署应用', hostIds: ['host'], localScopes: [], status: 'draft', modelId: 'fixture', requestCount: 0, requestLimit: 10, createdAt: 1, updatedAt: 1 };

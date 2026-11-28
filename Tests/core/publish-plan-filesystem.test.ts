@@ -66,9 +66,7 @@ function runCase(plan: CasePlan, setup: string[], publish: string): HarnessOutco
   ];
   const script = [...setup,
     'echo ---PUBLISH---',
-    // 2>&1 mirrors the production PTY, where stdout and stderr share one
-    // stream: the su dispatch marker carries no newline, so the boundary hash
-    // line only stands alone because find's /dev/full error precedes it.
+    // 2>&1 mirrors the production PTY, where stdout and stderr share one stream.
     `sh -c ${q(publish)} 2>&1`,
     'echo "PUBLISH_RC=$?"',
     'echo ---STATE---',
@@ -99,14 +97,8 @@ function setupWithCandidate(plan: CasePlan, fixtureExtra: string[] = [], afterCa
 }
 
 maybeDescribe('publish plan real-filesystem guards', () => {
-  it('asserts find matches through the guaranteed /dev/full write and refuses ln -T into directories', () => {
+  it('refuses ln -T into directories', () => {
     const result = runRootBash([
-      'test -c /dev/full',
-      'echo "CHARDEV=$?"',
-      'find / -maxdepth 0 -type d -fprint /dev/full',
-      'echo "MATCH=$?"',
-      'find / -maxdepth 0 -type f -fprint /dev/full',
-      'echo "NOMATCH=$?"',
       `mkdir -p ${q(`${baseRoot}/lnt-probe`)}`,
       `ln -T /etc/hostname ${q(`${baseRoot}/lnt-probe`)} 2>/dev/null`,
       'echo "LNT_DIR=$?"',
@@ -114,9 +106,6 @@ maybeDescribe('publish plan real-filesystem guards', () => {
       'exit 0',
     ].join('\n'));
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain('CHARDEV=0');
-    expect(result.stdout).toContain('MATCH=1');
-    expect(result.stdout).toContain('NOMATCH=0');
     // Without -T a link into an existing directory would silently create the
     // entry inside it; -T keeps the directory empty and fails instead.
     expect(result.stdout).toContain('LNT_DIR=1');
@@ -255,20 +244,25 @@ maybeDescribe('publish plan real-filesystem guards', () => {
     }
   }, 240_000);
 
-  it('emits tampered hashes when root tampers the candidate between the phases', () => {
+  it('refuses before linking when the candidate digest changes between phases', () => {
     const tampered = 'tampered by root between the phases';
     const tamperedSha = createHash('sha256').update(tampered, 'utf8').digest('hex');
     const plan = planFor('tampered');
     const result = runCase(plan, setupWithCandidate(plan, [], [`printf '%s' ${q(tampered)} > ${q(plan.candidatePath)}`]), plan.publishCommit);
-    // The structural guards still pass for a root-owned mode-600 replacement;
-    // the emitted hashes differ from the review and are the backend gate's
-    // detection input (covered by the worker tests).
     expect(result.raw).toContain('CANDIDATE_RC=0');
-    expect(result.rc).toBe(0);
-    expect(parsePublishHash(result.publishOut, plan.candidatePath)).toBe(tamperedSha);
-    expect(parsePublishHash(result.publishOut, plan.targetPath)).toBe(tamperedSha);
-    expect(result.state).toContain(`${tamperedSha}  ${plan.targetPath}`);
-    expect(result.state).toContain('CAND stat-missing');
+    expect(result.rc).toBe(21);
+    expect(result.publishOut).not.toContain('cloudhelm-publish: committed');
+    expect(result.state).toContain('TARGET stat-missing');
+    expect(result.state).toContain(`${tamperedSha}  ${plan.candidatePath}`);
+  }, 120_000);
+
+  it('refuses before linking even if a failed guard emitted the expected sentinel', () => {
+    const plan = planFor('guard-failed');
+    const result = runCase(plan, setupWithCandidate(plan), `find() { printf 'match'; return 1; }\n${plan.publishCommit}`);
+    expect(result.raw).toContain('CANDIDATE_RC=0');
+    expect(result.rc).toBe(21);
+    expect(result.state).toContain('TARGET stat-missing');
+    expect(result.publishOut).not.toContain('cloudhelm-publish: committed');
   }, 120_000);
 
   it('leaves committed-but-unverified targets when the reviewed owner is invalid', () => {

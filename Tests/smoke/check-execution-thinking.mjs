@@ -30,7 +30,7 @@ export async function checkExecutionThinking(page, screenshot) {
   const stopping = page.getByRole('button', { name: '正在停止', exact: true });
   assert.equal(await stopping.isDisabled(), true);
   await page.evaluate(() => window.fixture.finishComposerStop());
-  await page.getByText('正在停止…模型已停；等待远端命令退出', { exact: true }).waitFor();
+  await page.getByText('模型已停止；尚未确认远端命令退出。', { exact: true }).waitFor();
   assert.equal(await stopping.isDisabled(), true, 'IPC completion cannot prove remote exit');
   await input.press('Enter');
   assert.equal(await input.textContent(), '保留停止时的草稿');
@@ -39,7 +39,7 @@ export async function checkExecutionThinking(page, screenshot) {
     const task = (await window.cloudhelm.snapshot()).conversations[0];
     window.fixture.inject({ type: 'execution', taskId: task.id, value: { model: 'idle', remote: 'unknown', canStop: false, stopping: false } });
   });
-  await page.getByText('模型已停；远端结果待核验，请勿重复执行', { exact: true }).waitFor();
+  await page.getByText('模型已停止；远端结果待核验，请勿重复执行。', { exact: true }).waitFor();
   await page.getByRole('button', { name: '发送消息', exact: true }).waitFor();
   assert.equal(await input.textContent(), '保留停止时的草稿');
   assert.equal(await page.getByRole('button', { name: '移除 /Users/demo/service' }).count(), 1);

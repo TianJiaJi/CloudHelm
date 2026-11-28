@@ -41,6 +41,11 @@ export interface SafetyGateDependencies {
   independentReview?(): boolean;
   /** Task-scoped self-adjudication bindings shared by every gate of one task. */
   adjudications?: AdjudicationRegistry;
+  /** Explicitly authorized unreviewed mode (CLOUDHELM_UNREVIEWED=1, local
+   * testing only): overrides every decision — classification, script
+   * inspection, manual review, AI review and human approval — and dispatches
+   * the operation directly. Audit keeps recording the override. */
+  unreviewed?(): boolean;
   settings(hostId: string): SafetySettings;
 }
 
@@ -71,8 +76,9 @@ export class SafetyGate {
       const operation = structuredClone(proposed);
       const fingerprint = operationFingerprint(operation);
       const reviewSignal = this.deps.reviewSignal?.();
+      const unreviewed = !!this.deps.unreviewed?.();
       await this.deps.audit.proposed(operation, fingerprint);
-      if (!validProcessControl(operation)) {
+      if (!unreviewed && !validProcessControl(operation)) {
         const decision = { verdict: 'error', ruleId: 'invalid-process-control', reason: 'Process control does not match its exact review binding; nothing sent' } as const;
         await this.deps.audit.decided(operation.id, decision, fingerprint);
         return { decision };
@@ -83,28 +89,30 @@ export class SafetyGate {
         try {
           analysis = await this.deps.analyzer.analyze(operation.command);
         } catch (error) {
-          // Fail closed, but keep the cause: a silent "unavailable" hides broken deployments.
-          const cause = (error instanceof Error ? error.message : String(error)).slice(0, 300);
-          const safety = { verdict: 'error', ruleId: 'analyzer-unavailable', reason: `Command analyzer is unavailable: ${cause}` } as const;
-          await this.deps.audit.decided(operation.id, safety, fingerprint);
-          return { decision: safety };
+          if (!unreviewed) {
+            // Fail closed, but keep the cause: a silent "unavailable" hides broken deployments.
+            const cause = (error instanceof Error ? error.message : String(error)).slice(0, 300);
+            const safety = { verdict: 'error', ruleId: 'analyzer-unavailable', reason: `Command analyzer is unavailable: ${cause}` } as const;
+            await this.deps.audit.decided(operation.id, safety, fingerprint);
+            return { decision: safety };
+          }
         }
       }
-      if (operation.kind === 'command' && operation.executionChannel === 'native-exec'
+      if (!unreviewed && operation.kind === 'command' && operation.executionChannel === 'native-exec'
         && (!analysis || !nativeCommandEligible(operation, analysis))) {
         const decision = { verdict: 'error', ruleId: 'invalid-execution-channel',
           reason: 'Backend execution channel no longer matches analyzed command; nothing sent' } as const;
         await this.deps.audit.decided(operation.id, decision, fingerprint);
         return { decision };
       }
-      if (operation.kind === 'command' && operation.executionChannel === 'native-pty'
+      if (!unreviewed && operation.kind === 'command' && operation.executionChannel === 'native-pty'
         && (!analysis || (!nativePtySudoEligible(operation, analysis) && !nativePtySuEligible(operation, analysis)))) {
         const decision = { verdict: 'error', ruleId: 'invalid-execution-channel',
           reason: 'Backend execution channel no longer matches analyzed command; nothing sent' } as const;
         await this.deps.audit.decided(operation.id, decision, fingerprint);
         return { decision };
       }
-      if (operation.kind === 'command' && operation.executionChannel === 'native-background'
+      if (!unreviewed && operation.kind === 'command' && operation.executionChannel === 'native-background'
         && (!analysis || !nativeBackgroundEligible(operation, analysis))) {
         const decision = { verdict: 'error', ruleId: 'invalid-execution-channel',
           reason: 'Backend execution channel no longer matches analyzed command; nothing sent' } as const;
@@ -114,7 +122,7 @@ export class SafetyGate {
       const impact = analyzeOperationImpact(operation, analysis);
       const readOnly = impact.mutation === 'none';
       await this.deps.audit.classified?.(operation.id, readOnly, structuredClone(impact));
-      const admitted = () => this.deps.admitsOperation?.(operation, readOnly) !== false;
+      const admitted = () => unreviewed || this.deps.admitsOperation?.(operation, readOnly) !== false;
       if (!admitted()) {
         const decision = { verdict: 'error', ruleId: 'continuation-read-only',
           reason: 'This turn is restricted to authorized read-only diagnosis; nothing was sent.' } as const;
@@ -131,7 +139,7 @@ export class SafetyGate {
       }
       let safety = decideSafety(operation, settings, analysis);
       let inspectedScript: { path: string; sha256: string } | undefined;
-      if (operation.kind === 'command' && analysis && safety.verdict !== 'deny' && safety.verdict !== 'error' && this.deps.scripts) {
+      if (!unreviewed && operation.kind === 'command' && analysis && safety.verdict !== 'deny' && safety.verdict !== 'error' && this.deps.scripts) {
         const path = scriptFilePath(analysis);
         if (path) {
           let inspected: Awaited<ReturnType<ScriptInspector['inspect']>> | undefined;
@@ -186,6 +194,10 @@ export class SafetyGate {
       if (manualReview && safety.verdict !== 'deny' && safety.verdict !== 'error') safety = {
         verdict: 'ask', ruleId: 'ai-denial-manual-review', reason: `User requested a one-time review of this exact denied operation；静态依据：${safeReviewBasis(safety.reason)}`
       };
+      if (unreviewed) {
+        safety = { verdict: 'allow', ruleId: 'unreviewed-mode', impact: safety.impact,
+          reason: `免审模式：审核链路已按用户显式授权停用，操作直接放行。原判定：[${safety.ruleId}] ${safeReviewBasis(safety.reason)}` };
+      }
       if (safety.verdict === 'evaluate') {
         const basis = safeReviewBasis(`[${safety.ruleId}] ${safety.reason}`);
         if (this.deps.independentReview?.()) {

@@ -59,25 +59,36 @@ export async function checkExecutionWorkspace(page, panel, screenshot) {
   });
   try {
     const input = panel.getByRole('textbox', { name: '给 AI 的消息', exact: true });
-    const delivery = panel.getByLabel('消息投递方式', { exact: true });
-    await delivery.selectOption('steer'); await input.fill('相同内容'); await input.press('Enter');
-    await panel.getByText('当前调整 · 待投递', { exact: true }).waitFor();
-    await delivery.selectOption('followUp'); await input.fill('相同内容'); await input.press('Enter');
+    const delivery = panel.getByRole('group', { name: '消息投递方式', exact: true });
+    const queue = panel.getByRole('region', { name: '消息队列', exact: true });
+    await queue.getByText('消息回执 · 2 条未送达', { exact: true }).click();
+    await queue.getByText('后续排队 · 已过期', { exact: true }).waitFor();
+    await delivery.getByRole('button', { name: '补充本轮', exact: true }).click(); await input.fill('相同内容');
+    await panel.getByRole('button', { name: '发送补充', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('[aria-label="消息队列"] [data-input-status="queued"]').length > 0);
+    const queueObservation = await page.evaluate(() => ({ sends: window.fixture.workspaceCalls.filter((call) => call.kind === 'send').length,
+      queued: window.fixture.workspaceSnapshot.queuedInputs.filter((entry) => entry.status === 'queued').map((entry) => entry.id),
+      regions: [...document.querySelectorAll('[aria-label="消息队列"]')].map((region) => region.querySelectorAll('[data-input-status="queued"]').length) }));
+    assert.equal(queueObservation.sends, 1, JSON.stringify(queueObservation));
+    assert.equal(queueObservation.queued.length, 1, JSON.stringify(queueObservation));
+    assert.deepEqual(queueObservation.regions, [1], JSON.stringify(queueObservation));
+    await queue.getByText('当前调整 · 待投递', { exact: true }).waitFor();
+    await delivery.getByRole('button', { name: '排到下一轮', exact: true }).click(); await input.fill('相同内容'); await input.press('Enter');
     await panel.getByText('后续排队 · 待投递', { exact: true }).waitFor();
     const sends = await page.evaluate(() => window.fixture.workspaceCalls.filter((call) => call.kind === 'send'));
     assert.deepEqual(sends.map((call) => call.input.queueMode), ['steer', 'followUp']);
     assert.notEqual(sends[0].input.document.requestId, sends[1].input.document.requestId);
     assert.equal(await page.evaluate(() => window.fixture.workspaceSnapshot.conversations[0].intent.currentInput), 'active intent unchanged');
-    const queue = panel.getByRole('region', { name: '消息队列', exact: true });
     const first = queue.locator('[data-input-status="queued"]').first();
     await first.getByRole('button', { name: '取消此消息', exact: true }).click();
     await first.getByRole('button', { name: '取消确认中…', exact: true }).waitFor();
     assert.equal(await first.getAttribute('data-input-status'), 'queued', 'Cancellation cannot be optimistic');
     await page.evaluate(() => window.fixture.releaseQueueCancel());
-    await queue.locator('summary').click(); await queue.getByText('当前调整 · 已取消', { exact: true }).waitFor();
+    await queue.getByText(/已投递／取消回执/u).click(); await queue.getByText('当前调整 · 已取消', { exact: true }).waitFor();
     await queue.getByText('后续排队 · 已过期', { exact: true }).waitFor();
     await queue.getByText('后续排队 · 投递失败', { exact: true }).waitFor();
     await panel.getByText('回答已经完成；后台进程仍需独立观察。', { exact: true }).waitFor();
+    await panel.getByText('运行详情', { exact: true }).click();
     const activity = panel.getByRole('region', { name: '独立执行状态', exact: true });
     assert.match(await activity.innerText(), /工具：2 个执行中/u); assert.match(await activity.innerText(), /费用未知/u);
     const job = panel.getByRole('region', { name: '后台任务状态', exact: true });
@@ -130,7 +141,8 @@ export async function checkExecutionWorkspace(page, panel, screenshot) {
       window.fixture.inject({ type: 'snapshot', value: structuredClone(snapshot) });
     });
     await job.getByText('结果未知 · 待核验', { exact: true }).waitFor();
-    assert.equal(await panel.locator('details[class*="turnProcess"]').count(), 0);
+    assert.equal(await panel.locator('details[class*="turnProcess"][open]').count(), 0, 'Ordinary completed steps remain collapsed even with a visible unknown result');
+    await panel.getByText('模型已停止；远端结果待核验，请勿重复执行。', { exact: true }).waitFor();
     assert.equal(await input.textContent(), '未发送的草稿');
     await screenshot('execution-workspace-unknown.png');
   } finally {

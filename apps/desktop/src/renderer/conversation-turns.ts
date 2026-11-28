@@ -6,6 +6,7 @@ type MessageEntry = Extract<TimelineEntry, { kind: 'message' }>;
 export interface ConversationTurn {
   key: string;
   input?: MessageEntry;
+  supplements: MessageEntry[];
   entries: TimelineEntry[];
   answer?: MessageEntry;
   foldable: boolean;
@@ -23,13 +24,15 @@ export function conversationTurns(entries: TimelineEntry[], current: {
   const turns: ConversationTurn[] = [];
   let turn: ConversationTurn | undefined;
   for (const entry of entries) {
-    const input = entry.kind === 'message' && entry.value.role === 'user' && entry.value.source !== 'clarification';
+    const user = entry.kind === 'message' && entry.value.role === 'user' && entry.value.source !== 'clarification' ? entry : undefined;
+    if (turn && user?.value.inputMode === 'steer') { turn.supplements.push(user); continue; }
+    const input = user;
     if (!turn || input) {
-      turn = { key: input ? entry.key : 'earlier-context', entries: [], foldable: false,
+      turn = { key: input ? entry.key : 'earlier-context', entries: [], supplements: [], foldable: false,
         operationCount: 0, messageCount: 0, riskCount: 0, latest: false };
       turns.push(turn);
     }
-    if (input) turn.input = entry as MessageEntry;
+    if (input) turn.input = input;
     else turn.entries.push(entry);
   }
   for (const [index, group] of turns.entries()) {

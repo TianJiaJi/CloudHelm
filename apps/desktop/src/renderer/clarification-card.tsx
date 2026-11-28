@@ -24,11 +24,11 @@ export function ClarificationCard({ request }: { request: ClarificationRequest }
     finally { submitting.current = false; setBusy(false); }
   }
   const complete = request.questions.every((q) => answers[q.id]?.value.trim());
-  return <Card as="section" tone="accent" className={styles.card} aria-label="需求澄清">
+  return <Card as="section" tone="accent" className={styles.card} data-pending={pending || undefined} aria-label="需求澄清">
     <header><strong>需要你补充的信息</strong><span>{ { pending: '等待回答', answered: '已回答', cancelled: '已停止', expired: '已失效' }[request.status] }</span></header>
     {pending && <p className={styles.hint}>回答后 AI 会继续。请勿填写密码、验证码或密钥。</p>}
     <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-      {request.questions.map((question) => {
+      <div className={styles.questions}>{request.questions.map((question) => {
         const selected = answers[question.id];
         const saved = request.answers?.find((answer) => answer.id === question.id);
         return <fieldset key={question.id} disabled={!pending || busy}>
@@ -39,11 +39,13 @@ export function ClarificationCard({ request }: { request: ClarificationRequest }
               <span>{option.label}{option.recommended && <em>推荐</em>}{option.description && <small>{option.description}</small>}</span>
             </label>)}
             {!!question.options?.length && <label className={styles.other}><input type="radio" name={`${request.id}:${question.id}`} checked={!!selected?.custom} onChange={() => answer(question.id, '', true)} />自定义回答</label>}
-            {(!question.options?.length || selected?.custom) && <textarea aria-label={`${question.prompt}：自定义回答`} value={selected?.value ?? ''} maxLength={4000} rows={2} onChange={(event) => answer(question.id, event.target.value, true)} />}
+            <textarea aria-label={`${question.prompt}：自定义回答`} disabled={!!question.options?.length && !selected?.custom}
+              placeholder="在这里填写你的回答" value={selected?.custom ? selected.value : ''} maxLength={4000} rows={2}
+              onChange={(event) => answer(question.id, event.target.value, true)} />
           </> : <p>{saved ? (saved.custom ? saved.value : question.options?.find((option) => option.value === saved.value)?.label ?? saved.value) : '未提交回答，AI 未继续执行。'}</p>}
         </fieldset>;
       })}
-      {error && <p className={styles.error} role="alert">{error}</p>}
+      {error && <p className={styles.error} role="alert">{error}</p>}</div>
       {pending && <footer><Button disabled={busy} onClick={() => void submit(true)}>停止本轮</Button><Button variant="primary" type="submit" disabled={busy || !complete}>{busy ? '提交中…' : '提交并继续'}</Button></footer>}
       {request.status === 'expired' && <p className={styles.hint}>运行已结束或应用已重启，请发送新消息继续。</p>}
     </form>

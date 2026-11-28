@@ -26,7 +26,7 @@ describe('remote result analysis', () => {
     let requests = 0;
     const fixture = await openAiFixture(async () => {
       requests++;
-      return requests === 1 ? { calls: [{ id: 'inspect', name: 'run_remote', arguments: {
+      return requests === 1 ? { calls: [{ id: 'inspect', name: 'shell', arguments: { action: 'exec', 
         hostId: 'fixture', command: 'sudo stat /root/test/test.py'
       } }] } : { text: '无权限读取目标，结果未核验。' };
     });
@@ -50,20 +50,15 @@ describe('remote result analysis', () => {
       expect(events.filter((event) => event.type === 'task-status').at(-1)).toMatchObject({ status: 'answered' });
     } finally { await fixture.close(); }
   });
-  it('keeps the Agent running after a pre-dispatch host lock and permits read-only verification', async () => {
+  it('suspends the agent when the host write lock refuses a pending write', async () => {
     let requests = 0;
     const fixture = await openAiFixture(async (request) => {
       if (request.review) throw new Error('Unexpected review');
       requests++;
-      if (requests === 1) return { calls: [{ id: 'write', name: 'run_remote', arguments: {
+      if (requests === 1) return { calls: [{ id: 'write', name: 'shell', arguments: { action: 'exec',
         hostId: 'fixture', command: 'mkdir -p /tmp/cloudhelm-check'
       } }] };
-      if (requests === 2) {
-        const result = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === 'write');
-        expect(fixtureMessageText(result!)).toContain('Effects: none');
-        return { calls: [{ id: 'inspect', name: 'run_remote', arguments: { hostId: 'fixture', command: 'docker ps -a' } }] };
-      }
-      return { text: '已核验只读查询，原写入未发送。' };
+      throw new Error('Unexpected request after the host write lock suspended the agent');
     });
     const host: RuntimeHost = { id: 'fixture', label: '本地测试', address: '192.0.2.1', port: 22, username: 'ubuntu',
       auth: 'agent', status: 'connected', defaultMode: 'ask', protectedPaths: [], policyRevision: 1 };
@@ -82,10 +77,10 @@ describe('remote result analysis', () => {
     try {
       await runner.start();
       expect(fixture.errors).toEqual([]);
-      expect(execute).toHaveBeenCalledTimes(2);
-      expect(execute.mock.calls[1]?.[0]).toMatchObject({ command: 'docker ps -a' });
-      expect(events.some((event) => event.type === 'task-status' && event.status === 'paused'
-        && event.summary?.includes('尚未核验的远端操作'))).toBe(false);
+      expect(requests).toBe(1);
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(events.filter((event) => event.type === 'task-status').at(-1))
+        .toMatchObject({ status: 'paused', resumeReason: 'verify', summary: expect.stringContaining('尚未核验的远端操作') });
     } finally { await fixture.close(); }
   });
 
@@ -95,7 +90,7 @@ describe('remote result analysis', () => {
       if (request.review) throw new Error('Docker listing must not need AI review');
       requests++;
       if (requests === 1) return { text: '磁盘检查完毕。' };
-      if (requests === 2) return { calls: [{ id: 'docker', name: 'run_remote', arguments: {
+      if (requests === 2) return { calls: [{ id: 'docker', name: 'shell', arguments: { action: 'exec', 
         hostId: 'fixture', command: 'docker ps -a'
       } }] };
       return { text: 'Docker 容器列表已返回。' };
@@ -138,12 +133,12 @@ describe('remote result analysis', () => {
     const fixture = await openAiFixture(async (request) => {
       if (request.review) throw new Error('Read-only df must not need model review');
       requests++;
-      if (requests === 1) return { calls: [{ id: 'disk', name: 'run_remote', arguments: { hostId: 'fixture', command: 'df -h' } }] };
+      if (requests === 1) return { calls: [{ id: 'disk', name: 'shell', arguments: { action: 'exec',  hostId: 'fixture', command: 'df -h' } }] };
       if (requests !== 2) throw new Error('Unexpected repeated request');
       const result = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === 'disk');
       expect(result).toBeDefined();
       expect(fixtureMessageText(result!)).toContain(output);
-      expect(fixtureMessageText(result!)).toContain(`Exit: ${exitCode}`);
+      expect(fixtureMessageText(result!)).toContain(`"exitCode":${exitCode}`);
       return { text: answer };
     });
     const host: RuntimeHost = { id: 'fixture', label: '本地测试', address: '192.0.2.1', port: 22, username: 'ubuntu',

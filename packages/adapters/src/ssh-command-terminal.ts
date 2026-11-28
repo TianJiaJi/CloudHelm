@@ -25,7 +25,7 @@ export class SshCommandTerminal implements RawTerminal {
   private rows = 30;
   private command = (_event: ShellCommandEvent) => {};
   onCommand(listener: (event: ShellCommandEvent) => void): void { this.command = listener; }
-  private data = (_text: string) => {};
+  private data = (_text: string, _mode?: 'pipe') => {};
   private display = (_text: string) => {};
   private failure = (_failure: ExecutionFailureFact) => {};
   private exited = (_code: number | undefined) => {};
@@ -48,7 +48,7 @@ export class SshCommandTerminal implements RawTerminal {
     this.generation = ssh.connectionGeneration(hostId);
   }
 
-  onData(listener: (text: string) => void): void { this.data = listener; }
+  onData(listener: typeof this.data): void { this.data = listener; }
   onDisplay(listener: (text: string) => void): void { this.display = listener; }
   onExecutionFailure(listener: typeof this.failure): void { this.failure = listener; }
   onProcessStarted(listener: (event: ProcessStartedEvent) => void): void { this.started = listener; }
@@ -95,7 +95,7 @@ export class SshCommandTerminal implements RawTerminal {
       // sudoAuthorization is terminal-manager's attestation of privilege=root: only
       // the backend-built su wrap carries it, so an agent-supplied su never passes.
       const su = !sudo && options.sudoAuthorization === true
-        && nativePtySuEligible({ id: '', kind: 'command', command, privilege: 'root', scope }, analysis);
+        && nativePtySuEligible({ id: '', kind: 'command', command, privilege: 'root', scope, publishRecipe: options.publishRecipe }, analysis);
       if (!sudo && !su) throw new CommandNotStartedError('Native PTY review no longer matches command; nothing sent');
       await this.executeNativePty(sudo ? 'sudo' : 'su', command, cwd, current, analysis, options.claimStart);
       return;
@@ -138,14 +138,14 @@ export class SshCommandTerminal implements RawTerminal {
     const stdout = new StringDecoder('utf8'), stderr = new StringDecoder('utf8');
     const emit = (decoder: StringDecoder, chunk: Buffer) => {
       const text = decoder.write(chunk);
-      if (text) { this.lineStart = text.endsWith('\n'); this.data(text); }
+      if (text) { this.lineStart = text.endsWith('\n'); this.data(text, 'pipe'); }
     };
     try {
       const outcome = await this.ssh.runNativeExec(this.hostId,
         { command, cwd, envPath: '/usr/bin/env', shellPath: '/bin/sh' },
         () => { current(); return true; },
         { stdout: (data) => emit(stdout, data), stderr: (data) => emit(stderr, data), claimStart }, controller.signal);
-      for (const decoder of [stdout, stderr]) { const tail = decoder.end(); if (tail) this.data(tail); }
+      for (const decoder of [stdout, stderr]) { const tail = decoder.end(); if (tail) this.data(tail, 'pipe'); }
       if (outcome.state === 'not-dispatched') this.failure({ failureKind: 'not-dispatched', effects: 'none', handoff: 'not-sent', businessStart: 'not-started' });
       else if (outcome.state === 'exited' && outcome.exitCode === 0) this.failure({ handoff: 'handed-off', businessStart: 'started' });
       else if (outcome.state === 'exited' || outcome.state === 'signaled') this.failure({ handoff: 'handed-off' });
@@ -336,7 +336,7 @@ export class SshCommandTerminal implements RawTerminal {
     try {
       const tail = await this.runBackgroundCommand(renderNativeBackgroundWatcher(pid, logPath), '/', current, signal);
       const exit = tail.outcome.state === 'exited' ? parseNativeBackgroundExit(tail.output) : undefined;
-      if (exit !== undefined && tail.output) this.data(tail.output.slice(-256));
+      if (exit !== undefined && tail.output) this.data(tail.output.slice(-256), 'pipe');
       else if (tail.outcome.state !== 'exited') this.data('后台观察通道中断，结果未知；请核验原任务，不得自动重试。');
       this.exited(exit);
     } catch {

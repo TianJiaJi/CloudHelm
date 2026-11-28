@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { checkExecutionWorkspace } from './check-execution-workspace.mjs';
 import { checkTurnFolding } from './check-turn-folding.mjs';
+import { checkConversationFlow } from './check-conversation-flow.mjs';
 import console from 'node:console';
 import { mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -30,6 +31,7 @@ try {
   const errors = [];
   const longModelLabel = 'GPT-5.4 · 超长的自定义模型显示名称，用于验证窄侧栏布局';
   page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => { if (/same key|unique.*key/iu.test(message.text())) errors.push(message.text()); });
   await page.goto(server.resolvedUrls.local[0]);
   const panel = page.getByRole('region', { name: 'AI 助手面板', exact: true });
   const input = page.getByRole('textbox', { name: '给 AI 的消息', exact: true });
@@ -43,7 +45,7 @@ try {
     const send = element.closest('form').querySelector('[aria-label="发送消息"]').getBoundingClientRect();
     return { minHeight: css.minHeight, fontSize: css.fontSize, lineHeight: css.lineHeight, sendWidth: send.width, sendHeight: send.height };
   });
-  assert.deepEqual(composerMetrics, { minHeight: '72px', fontSize: '13px', lineHeight: '20px', sendWidth: 24, sendHeight: 24 });
+  assert.deepEqual(composerMetrics, { minHeight: '72px', fontSize: '13px', lineHeight: '20px', sendWidth: 28, sendHeight: 28 });
   const permissionTrigger = panel.getByRole('button', { name: /^权限选择，当前/u });
   assert.equal(await permissionTrigger.count(), 1, 'There is only one permission picker');
   assert.equal(await permissionTrigger.evaluate((element) => !!element.closest('[class*="composerTools"]')), true);
@@ -96,6 +98,8 @@ try {
     window.fixture.aiPanelSnapshot = snapshot;
     window.fixture.inject({ type: 'snapshot', value: structuredClone(snapshot) });
   });
+  const turnProcess = panel.locator('details[class*="turnProcess"]').last();
+  await turnProcess.locator(':scope > summary').click();
   const thinking = panel.getByRole('region', { name: '思考内容', exact: true });
   const thinkingToggle = thinking.getByRole('button');
   await thinkingToggle.waitFor();
@@ -138,7 +142,7 @@ try {
   await plan.getByRole('button').click();
   await plan.getByText('汇总检查结果', { exact: true }).waitFor();
   assert.match(await plan.innerText(), /1\/3/u);
-  assert.equal(await plan.evaluate((element) => !!element.closest('form')), true, 'The plan and editor share one composer surface');
+  assert.equal(await plan.evaluate((element) => !!element.closest('details')), true, 'The plan is part of the turn process, not the composer');
   await plan.getByRole('button').press('Enter');
   assert.equal(await plan.getByRole('button').getAttribute('aria-expanded'), 'false');
   assert.equal(await plan.getByText('汇总检查结果', { exact: true }).isVisible(), false);
@@ -149,6 +153,7 @@ try {
   await successHead.click();
   await panel.getByText('结果待核验', { exact: true }).waitFor();
   await panel.getByText('systemctl status example.service', { exact: true }).first().waitFor();
+  await turnProcess.locator(':scope > summary').click();
   await page.evaluate(async (label) => {
     const models = await window.cloudhelm.availableModels();
     models[0].name = label;
@@ -228,7 +233,7 @@ try {
   await assistant.locator('.hljs-attr').first().waitFor();
   const copyAnswer = assistant.getByRole('button', { name: '复制回答', exact: true });
   await page.getByRole('textbox', { name: '给 AI 的消息', exact: true }).hover();
-  assert.equal(await copyAnswer.evaluate((button) => getComputedStyle(button.parentElement).opacity), '0', 'answer actions stay quiet without hover or focus');
+  assert.equal(await copyAnswer.isVisible(), true, 'Answer actions can be found without hover');
   await copyAnswer.evaluate((button) => button.focus());
   assert.equal(await copyAnswer.evaluate((button) => getComputedStyle(button.parentElement).opacity), '1', 'keyboard focus alone reveals answer actions');
   await assistant.hover();
@@ -246,6 +251,7 @@ try {
   await page.getByRole('menu', { name: '历史对话', exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await checkTurnFolding(page, panel, (name) => page.screenshot({ path: path.join(output, name) }));
+  await checkConversationFlow(page, panel, (name) => page.screenshot({ path: path.join(output, name) }));
   await checkExecutionWorkspace(page, panel, (name) => page.screenshot({ path: path.join(output, name) }));
   assert.deepEqual(errors, []);
   console.log(`AI panel smoke passed. Screenshots: ${output}`);

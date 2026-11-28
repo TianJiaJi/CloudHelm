@@ -766,7 +766,7 @@ it('projects live reasoning without database writes, enriches existing native me
   expect(setup(store).state.snapshot().reasoningProgress).toEqual({});
 });
 
-it('streams live text incrementally without snapshots and clears it on agent message, removal and runtime exit', () => {
+it('streams incrementally, settles by identity and preserves an interrupted tail only in the runtime snapshot', () => {
   const { state, events } = setup(); state.saveProfile(customProfile()); const task = conversation(state);
   const progress = { id: 'stream', createdAt: 1, model: { provider: task.provider!, modelId: task.modelId }, text: '部分' };
   const snapshotsBefore = events.filter((event) => event.type === 'snapshot').length;
@@ -775,12 +775,18 @@ it('streams live text incrementally without snapshots and clears it on agent mes
   // Streaming text bypasses full snapshots and is forwarded as-is for incremental application.
   expect(events.at(-1)).toEqual({ type: 'text-progress', taskId: task.id, value: progress });
   expect(events.filter((event) => event.type === 'snapshot')).toHaveLength(snapshotsBefore);
-  state.record({ type: 'task-message', taskId: task.id, entryId: 'entry', role: 'agent', text: '完整答案', createdAt: 2, model: progress.model });
+  state.record({ type: 'task-message', taskId: task.id, entryId: 'prior', streamId: 'old-stream', role: 'agent', text: '上一条', createdAt: 0, model: progress.model });
+  expect(state.snapshot().textProgress?.[task.id]).toEqual(progress);
+  state.record({ type: 'task-message', taskId: task.id, entryId: 'entry', streamId: progress.id, role: 'agent', text: '完整答案', createdAt: 2, model: progress.model });
   expect(state.snapshot().textProgress).toEqual({});
-  state.record({ type: 'text-progress', taskId: task.id, value: progress });
+  const partial = { ...progress, id: 'new-stream', createdAt: 3 };
+  state.record({ type: 'text-progress', taskId: task.id, value: partial });
   state.runtimeStopped();
+  expect(state.snapshot().textProgress?.[task.id]).toEqual({ ...partial, status: 'interrupted' });
+  expect(state.snapshot().messages.some((message) => message.streamId === partial.id)).toBe(false);
+  state.record({ type: 'task-message', taskId: task.id, entryId: 'next', role: 'user', text: '继续', createdAt: 4 });
   expect(state.snapshot().textProgress).toEqual({});
-  state.record({ type: 'text-progress', taskId: task.id, value: progress });
+  state.record({ type: 'text-progress', taskId: task.id, value: { ...progress, id: 'another-stream' } });
   state.deleteTask(task.id);
   expect(state.snapshot().textProgress).toEqual({});
 });

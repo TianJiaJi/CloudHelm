@@ -25,10 +25,10 @@ it.each([false, true])('keeps bounded ping failure separate from a possible muta
   const command = 'ping -c 10 -W 2 192.0.2.1';
   const fixture = await openAiFixture(async (request) => {
     if (request.review) throw new Error('Proven bounded diagnostics should not request independent review');
-    if (++count === 1) return { calls: [{ id: 'ping', name: 'run_remote', arguments: { hostId: 'host', command } }] };
+    if (++count === 1) return { calls: [{ id: 'ping', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command } }] };
     if (unknown) throw new Error('Unknown exit must not continue');
     const output = fixtureMessageText(request.messages.find((message) => message.tool_call_id === 'ping')!);
-    expect(output).toContain('Effects: none'); expect(output).toContain('no prior-effects verification is needed');
+    expect(output).toContain('"status":"done"'); expect(output).toContain('"exitCode":1'); expect(output).toContain('100% packet loss');
     return { text: '这次有界 ICMP 采样未收到回应；不能据此判断其他协议是否可达，也不能断言原因。' };
   });
   const task: TaskView = { id: 'ping-fixture', goal: '采样检查 ICMP 连通性', hostIds: ['host'], localScopes: [], status: 'draft',

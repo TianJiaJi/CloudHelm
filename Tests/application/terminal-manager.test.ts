@@ -5,7 +5,7 @@ import { TerminalManager } from '../../packages/application/src/terminal-manager
 
 class FakeTerminal implements RawTerminal {
   writes: string[] = [];
-  private data?: (text: string) => void;
+  private data?: (text: string, mode?: 'pipe') => void;
   private closed?: () => void;
   private exited?: (code: number | undefined) => void;
   private started?: (event: { pid: number }) => void;
@@ -21,9 +21,9 @@ class FakeTerminal implements RawTerminal {
   write(text: string): void { this.writes.push(text); }
   resize(): void {}
   close(): void { this.closed?.(); }
-  onData(listener: (text: string) => void): void { this.data = listener; }
+  onData(listener: NonNullable<FakeTerminal['data']>): void { this.data = listener; }
   onClose(listener: () => void): void { this.closed = listener; }
-  emit(text: string): void { this.data?.(text); }
+  emit(text: string, mode?: 'pipe'): void { this.data?.(text, mode); }
 }
 
 function operation(id: string, generation: number): ProposedOperation {
@@ -73,6 +73,21 @@ describe('real PTY ownership', () => {
       { isAuthorized: () => authorized, onProcessStarted: observed });
     channel.start(42); channel.start(43); expect(observed).not.toHaveBeenCalled();
     channel.complete(); await result;
+  });
+
+  it('propagates the pipe format but leaves captured and subscribed output unchanged', async () => {
+    const channel = new FakeTerminal(), data = vi.fn(), subscriber = vi.fn();
+    const manager = new TerminalManager({ data, state() {} });
+    const id = manager.open('host', channel, 'task');
+    manager.subscribeData(id, subscriber);
+    const proposed = operation('capture-pipe', manager.currentGeneration(id)); proposed.scope.terminalId = id;
+    const pending = manager.execute(proposed, operationFingerprint(proposed));
+    channel.emit('first\nsecond\n', 'pipe');
+    channel.complete();
+    expect(data).toHaveBeenCalledWith(id, 'first\nsecond\n', proposed.id, 'pipe');
+    expect(data).toHaveBeenLastCalledWith(id, '$ ');
+    expect(subscriber).toHaveBeenCalledExactlyOnceWith('first\nsecond\n');
+    expect((await pending).stdoutTail).toBe('first\nsecond\n');
   });
 
   // Cross the capture-tail budget with bounded lines, not the secret redactor's line limit.
@@ -212,7 +227,7 @@ describe('real PTY ownership', () => {
     channel.emit('hi\r\n'); channel.complete();
     expect((await result).stdoutTail).toBe('hi\r\n');
     expect(data.filter((event) => event.operationId).map((event) => event.text).join('')).toBe('hi\r\n');
-    expect(data.map((event) => event.text).join('')).toBe('$ echo hi\r\nhi\r\n');
+    expect(data.map((event) => event.text).join('')).toBe('$ echo hi\r\nhi\r\n$ ');
   });
 
   it('invalidates a running Agent operation when its terminal is closed', async () => {
@@ -229,6 +244,79 @@ describe('real PTY ownership', () => {
     expect(await result.remoteCompletion).toBe('unknown');
     expect(manager.currentGeneration(id)).toBe(-1);
     expect(states).toEqual(['agent', 'suspended', 'closed']);
+  });
+});
+
+describe('synthetic prompt rendering', () => {
+  it('renders the command echo and idle prompt with the host identity, display-only', async () => {
+    const channel = new FakeTerminal(), seen: string[] = [], subscriber = vi.fn();
+    const manager = new TerminalManager({
+      data(_id, text) { seen.push(text); }, state() {},
+      promptIdentity: (hostId) => hostId === 'host' ? { user: 'admin', host: 'tian' } : undefined
+    });
+    const id = manager.open('host', channel, 'task', '/home/admin');
+    manager.subscribeData(id, subscriber);
+    const first = operation('one', manager.currentGeneration(id)); first.scope.terminalId = id;
+    const running = manager.execute(first, operationFingerprint(first));
+    expect(seen).toEqual(['[admin@tian app]$ echo hi\r\n']);
+    channel.emit('hi\r\n');
+    channel.complete();
+    const result = await running;
+    expect(seen.join('')).toBe('[admin@tian app]$ echo hi\r\nhi\r\n[admin@tian app]$ ');
+    expect(result.stdoutTail).toBe('hi\r\n');
+    expect(subscriber).toHaveBeenCalledExactlyOnceWith('hi\r\n');
+  });
+
+  it('collapses the home directory to ~ in the rendered prompt', async () => {
+    const channel = new FakeTerminal(), seen: string[] = [];
+    const manager = new TerminalManager({
+      data(_id, text) { seen.push(text); }, state() {},
+      promptIdentity: () => ({ user: 'admin', host: 'tian' })
+    });
+    const id = manager.open('host', channel, 'task', '/home/admin');
+    const proposed = operation('home', manager.currentGeneration(id));
+    proposed.scope.terminalId = id;
+    proposed.scope.cwd = '/home/admin';
+    const running = manager.execute(proposed, operationFingerprint(proposed));
+    channel.complete();
+    await running;
+    expect(seen.join('')).toBe('[admin@tian ~]$ echo hi\r\n[admin@tian ~]$ ');
+  });
+
+  it('continues the next command on the idle prompt line without a second prompt', async () => {
+    const channel = new FakeTerminal(), seen: string[] = [];
+    const manager = new TerminalManager({ data(_id, text) { seen.push(text); }, state() {} });
+    const id = manager.open('host', channel, 'task');
+    const first = operation('one', manager.currentGeneration(id)); first.scope.terminalId = id;
+    const runningFirst = manager.execute(first, operationFingerprint(first));
+    channel.complete();
+    await runningFirst;
+    expect(seen.join('')).toBe('$ echo hi\r\n$ ');
+    const second = operation('two', manager.currentGeneration(id)); second.scope.terminalId = id;
+    const running = manager.execute(second, operationFingerprint(second));
+    expect(seen[seen.length - 1]).toBe('echo hi\r\n');
+    channel.complete();
+    await running;
+    expect(seen.join('')).toBe('$ echo hi\r\n$ echo hi\r\n$ ');
+  });
+
+  it('breaks the idle prompt line on late output and on takeover', async () => {
+    const channel = new FakeTerminal(), seen: string[] = [];
+    const manager = new TerminalManager({ data(_id, text) { seen.push(text); }, state() {} });
+    const id = manager.open('host', channel, 'task');
+    const first = operation('one', manager.currentGeneration(id)); first.scope.terminalId = id;
+    const runningFirst = manager.execute(first, operationFingerprint(first));
+    channel.complete();
+    await runningFirst;
+    expect(seen.join('')).toBe('$ echo hi\r\n$ ');
+    channel.emit('late\r\n');
+    expect(seen.join('')).toBe('$ echo hi\r\n$ \r\nlate\r\n');
+    const second = operation('two', manager.currentGeneration(id)); second.scope.terminalId = id;
+    const running = manager.execute(second, operationFingerprint(second));
+    channel.complete();
+    await running;
+    manager.takeOver(id);
+    expect(seen.join('')).toBe('$ echo hi\r\n$ \r\nlate\r\n$ echo hi\r\n$ \r\n');
   });
 });
 

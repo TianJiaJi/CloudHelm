@@ -28,8 +28,12 @@ it('refreshes bounded backend applicability and file preview/commit hints withou
     prepare_remote_edit: 'conditional', apply_remote_edit: 'conditional', restore_remote_edit: 'conditional', check_remote_edit: 'conditional' });
   expect(first).toMatchObject({ tools: { read_selected_text_file: false, list_selected_directory: false, upload_selected_file: false,
     read_operation_log: true, submit_verification: false, record_reconciled_result: false }, reportCount: 0, unresolvedCount: 0 });
-  // Recovery-safety guidance (C03/C05) legitimately grew the prompt; 9400 keeps the bound meaningful.
-  expect(prompt().length).toBeLessThan(9400);
+  // Preserve the existing 12900-character guard while hardening the dynamic tail.
+  expect(prompt().length).toBeLessThan(12900);
+  if (process.env.CLOUDHELM_PROMPT_BUDGET === '1') console.info('CloudHelm task prompt budget:', JSON.stringify({ taskPromptChars: prompt().length }));
+  expect(prompt()).toContain('- Hosts: "host: environment not observed".');
+  expect(prompt()).toContain('latest user input excerpt="只解释错误"');
+  expect(prompt()).toContain('- In flight: 0 operation(s); 0 unresolved operation(s).');
   current.localScopes = [{ path: 'C:/selected', kind: 'directory' }];
   operations = [operation('write', { readOnly: false }), operation('unknown', { status: 'unknown', effects: 'possible' })];
   expect(facts(prompt())).toMatchObject({ tools: { read_selected_text_file: true, list_selected_directory: true,

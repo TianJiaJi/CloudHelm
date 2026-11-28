@@ -14,8 +14,8 @@ it.each(['passed', 'failed', 'inconclusive'] as const)('explains %s observations
   let requests = 0;
   const fixture = await openAiFixture(async (request) => {
     requests++;
-    if (requests === 1) return { calls: [{ id: 'create', name: 'run_remote', arguments: { hostId: 'host', command: 'mkdir -p /srv/report-fixture' } }] };
-    if (requests === 2) return { calls: [{ id: 'inspect', name: 'run_remote', arguments: { hostId: 'host', command: 'stat /srv/report-fixture' } }] };
+    if (requests === 1) return { calls: [{ id: 'create', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'mkdir -p /srv/report-fixture' } }] };
+    if (requests === 2) return { calls: [{ id: 'inspect', name: 'shell', arguments: { action: 'exec',  hostId: 'host', command: 'stat /srv/report-fixture' } }] };
     expect(request.tools!.some((tool) => tool.function.name === 'submit_verification')).toBe(false);
     return { text: status === 'passed' ? '目录检查通过，不代表应用健康。' : '检查未全部通过，不声称目标已完成，也不重复写入。' };
   });

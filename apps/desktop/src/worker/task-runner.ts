@@ -7,6 +7,7 @@ import { decideTaskCompletion } from './task-completion.js';
 import { VerificationRoundTracker } from './verification-round.js';
 import { randomUUID } from 'node:crypto';
 import type { PrivilegedTaskAccess } from './privileged-access.js';
+import { ElevationRouteMemory } from './elevation-route-memory.js';
 import { ConversationTerminalPool, type TerminalManager } from '@cloudhelm/application';
 import { BashAnalyzer, createConversationSession } from '@cloudhelm/adapters';
 import { needsTaskReviewer, resolveTaskReviewer } from './task-review-client.js';
@@ -18,8 +19,10 @@ import { taskPreparation, type PreparationSnapshot } from './task-preparation.js
 import { taskContextSnapshot } from './task-context.js';
 import { TaskProgress } from './task-progress.js';
 import { observeProgressTools } from './task-progress-observer.js';
+import { ActionRecorder } from '@cloudhelm/application';
+import { createJsonlSink, withActionRecording, type JobEventNotification } from './tool-action-hook.js';
 import { RequestBudgetError, PrivilegeError, privilegeGuidance, safeDiagnostic, type ConversationSession, type SessionStorage, type DiagnosticEvent, type OperationResult, type OperationExecutor, type OperationScope, type ScriptInspector } from '@cloudhelm/core';
-import type { LocalScope, OperationView, InterruptionSource, UserInterruption, PreauthorizationScope, ReviewMode, ResumeReason, TaskStatus, TaskView } from '@cloudhelm/contracts';
+import type { LocalScope, OperationView, InterruptionSource, UserInterruption, PreauthorizationScope, PublishPackageView, ReviewMode, ResumeReason, TaskStatus, TaskView } from '@cloudhelm/contracts';
 import { isActiveTaskStatus, mergeConnectionLosses } from '@cloudhelm/contracts';
 import type { RuntimeHost, RuntimeProfile } from '@cloudhelm/contracts/runtime';
 import { deriveInputIntent } from './task-intent.js';
@@ -27,13 +30,22 @@ import { ExecutionScheduler } from './execution-scheduler.js';
 import { IntentManager } from './intent-manager.js';
 import { RecoveryManager } from './recovery-manager.js';
 import { createRemoteTools } from './remote-tools.js';
+import type { RemoteToolDependencies } from './remote-tool-dependencies.js';
+import type { RemoteFileIo } from './remote-file-io.js';
+import { createFileTool } from './file-tool.js';
+import { ShellRuntime } from './shell-runtime.js';
+import { createShellTool } from './shell-tool.js';
+import { blockedOperationFeedback } from './operation-feedback.js';
 import { createTaskPrompt } from './task-prompt.js';
+import { AGENT_PROMPT_PREFIX } from './agent-prompt.js';
 import { WorkJournal } from './work-journal.js';
 import { LocalFileAccess } from './local-file-access.js';
 import { LogicalContextTracker, createSetDefaultCwdTool } from './logical-context.js';
 import { classifyConnectionLoss, connectionLossText } from './connection-loss.js';
 
 export class TaskRunner {
+  private readonly elevationRoutes = new ElevationRouteMemory();
+  private activePublishPackage?: PublishPackageView;
   private profile: RuntimeProfile;
   private readonly journal: WorkJournal;
   private readonly verification: VerificationRoundTracker;
@@ -56,6 +68,8 @@ export class TaskRunner {
   private status: TaskStatus = 'draft';
   private resumeReason?: ResumeReason;
   private readonly logicalContexts: LogicalContextTracker;
+  private readonly recorder: ActionRecorder;
+  private readonly shell: ShellRuntime;
 
   constructor(
     readonly task: TaskView,
@@ -73,7 +87,9 @@ export class TaskRunner {
     private readonly environment?: HostEnvironmentAccess,
     priorInputs: readonly ConversationInput[] = [],
     private readonly readRemoteFile?: (hostId: string, path: string, cwd: string | undefined, signal?: AbortSignal, maxBytes?: number) => Promise<import('./remote-tool-dependencies.js').RemoteFileSnapshot>,
-    private readonly verifyDefaultCwd?: (hostId: string, path: string) => Promise<{ canonical: string } | { failed: true }>
+    private readonly verifyDefaultCwd?: (hostId: string, path: string) => Promise<{ canonical: string } | { failed: true }>,
+    private readonly probeExec?: (hostId: string, command: string) => Promise<{ exitCode: number; output: string }>,
+    private readonly fileIo?: RemoteFileIo
   ) {
     const unobservedConnection = randomUUID();
     this.terminalPool = new ConversationTerminalPool(task.id, terminal, openTerminal, (hostId) => {
@@ -86,7 +102,11 @@ export class TaskRunner {
       (value) => signals.event({ type: 'logical-context', taskId: task.id, value }));
     this.execution = new ExecutionScheduler({
       task, hosts: this.hosts, terminal, executor, analyzer: this.analyzer, scripts,
-      signals, privileged: this.privileged, environment: this.environment,
+      signals: { ...signals, requestApproval: (approval) => {
+        const plan = this.activePublishPackage;
+        return signals.requestApproval(plan?.files.some((file) => file.operationIds.includes(approval.operationId))
+          ? { ...approval, publishPackage: plan } : approval);
+      } }, privileged: this.privileged, environment: this.environment,
       priorOperations, progress: this.progress, terminalPool: this.terminalPool,
       reviews: this.reviews,
       journal: () => this.journal,
@@ -169,11 +189,22 @@ export class TaskRunner {
       this.publishExecution();
     }, () => this.verificationOperations(), () => this.verification.id, task.report);
     this.localFiles = new LocalFileAccess(task.localScopes ?? []);
+    this.recorder = new ActionRecorder(
+      storage ? createJsonlSink(`${storage.directory.replace(/[\\/]+$/u, '')}/actions.jsonl`,
+        (error) => this.diagnostic({ event: 'action-recorder.sink-failed', error: String(error), level: 'error' })) : undefined,
+      (error) => this.diagnostic({ event: 'action-recorder.failed', error: String(error), level: 'error' }));
+    this.shell = new ShellRuntime({ taskId: task.id, hosts: this.hosts, terminal, executor,
+      background: this.background, ensureTerminal: (hostId) => this.ensureTerminal(hostId),
+      scope: (host, terminalId, cwd) => this.scope(host, terminalId, cwd),
+      runOperation: (gate, operation, signal, label) => this.execution.runOperation(gate, operation, signal, label),
+      createGate: (custom) => this.execution.createGate(custom), operations: () => this.operationViews(),
+      assertActive: () => this.assertRemoteActive(), probeExec });
   }
 
   private async initializeSession(thinkingLevel?: import('@cloudhelm/core').ThinkingLevel): Promise<void> {
     const gate = this.execution.createGate();
-    const remoteTools = createRemoteTools({ hosts: this.hosts, localFiles: this.localFiles,
+    const selectElevation = this.privileged?.selectElevation;
+    const remoteDeps: RemoteToolDependencies = { hosts: this.hosts, localFiles: this.localFiles,
       taskId: this.task.id, controlledFiles: this.executor.supportsFileTransactions, fileBinding: () => this.requestGeneration(), fileOperations: () => this.operationViews(),
       refused: (tool, code) => this.diagnostic({ event: 'tool.refused', tool, errorCode: code }),
       background: (signal, run) => this.background.withLifetime(signal, run),
@@ -185,7 +216,11 @@ export class TaskRunner {
         }
         return this.ensureTerminal(id);
       },
-      selectElevation: this.privileged?.selectElevation,
+      selectElevation: selectElevation && ((host, operation, signal) => this.elevationRoutes.choose(host.id,
+        () => this.elevationBinding(host), () => selectElevation(host, operation, signal), signal)),
+      elevationBinding: (host) => this.elevationBinding(host),
+      withPublishPackage: this.privileged?.previewPublishPackage
+        ? (host, plan, signal, run) => this.withPublishPackage(host, plan, signal, run) : undefined,
       requestRoot: async (host, command, cwd, reason, signal, method) => {
         this.assertRemoteActive();
         if (!this.privileged) throw new Error('Root sessions unavailable');
@@ -194,7 +229,17 @@ export class TaskRunner {
       }, scope: (host, id, cwd) => this.scope(host, id, cwd),
       readRemoteFile: createAuditedRemoteReader(this.task.id, this.hosts, this.readRemoteFile,
         this.signals, () => this.assertRemoteActive(), this.execution.operationRecords),
-      runOperation: (gate, operation, signal, label, onFileInspection) => this.execution.runOperation(gate, operation, signal, label, false, onFileInspection) }, gate);
+      runOperation: async (gate, operation, signal, label, onFileInspection) => {
+        const feedback = await this.execution.runOperation(gate, operation, signal, label, false, onFileInspection);
+        if (operation.kind === 'command' && operation.privilege === 'root' && (feedback.result?.privilege?.method === 'su'
+          || feedback.result?.status === 'unknown' || feedback.result?.status === 'handed-over')) this.invalidateElevation();
+        return feedback;
+      },
+      confirmedRootSessions: () => this.privileged?.confirmed?.() ?? [],
+      probeExec: this.probeExec };
+    const remoteTools = [...createRemoteTools(remoteDeps, gate),
+      ...(this.fileIo ? [createFileTool(remoteDeps, gate, { io: this.fileIo,
+        downloadDirectory: this.storage ? `${this.storage.directory.replace(/[\\/]+$/u, '')}/downloads` : undefined })] : [])];
     const currentSystemPrompt = createTaskPrompt(this.task, this.hosts, () => this.operationViews(), () => this.verificationOperations(), this.privileged, () => this.journal.hasReport(), () => this.intents.snapshot(), () => this.journal.submissionClosed(), this.environment);
     this.agent = await createConversationSession({
       thinkingLevel, profile: this.profile, storage: this.storage,
@@ -202,17 +247,21 @@ export class TaskRunner {
       inputHistoryAllowed: (id) => this.intents.inputHistoryAllowed(id),
       queryReferenceAllowed: (id) => this.execution.hasOperation(id) || this.hosts.some((host) => host.id === id)
         || this.terminalPool.owns(id) || this.execution.operationsSnapshot().some((op) => op.executionJob?.jobId === id),
-      systemPrompt: currentSystemPrompt(), currentSystemPrompt,
-      tools: observeProgressTools([...remoteTools, createSetDefaultCwdTool({ hosts: this.hosts,
-        verify: this.verifyDefaultCwd ? (hostId, path) => this.verifyDefaultCwd!(hostId, path) : undefined,
+      systemPrompt: currentSystemPrompt(), currentSystemPrompt, systemPromptPrefix: AGENT_PROMPT_PREFIX,
+      tools: withActionRecording(observeProgressTools([...remoteTools, createSetDefaultCwdTool({ hosts: this.hosts,
+        verify: this.verifyDefaultCwd ? (hostId: string, path: string) => this.verifyDefaultCwd!(hostId, path) : undefined,
         apply: (hostId, loginAs, canonical) => this.logicalContexts.setExplicit(hostId, loginAs, canonical, () => this.reviews.invalidate()),
         assertActive: () => this.assertRemoteActive() }),
+        createShellTool({ runtime: this.shell, gate: () => gate,
+          refused: (tool, code) => this.diagnostic({ event: 'tool.refused', tool, errorCode: code }) }),
         createBackgroundJobTool({ background: this.background, terminal: this.terminal,
         executor: this.executor, hosts: this.hosts, operations: () => this.operationViews(), assertActive: () => this.assertRemoteActive(),
         scope: (host, id, cwd) => this.scope(host, id, cwd), runOperation: (gate, operation, signal, label) => this.execution.runOperation(gate, operation, signal, label),
         createGate: (executor) => this.execution.createGate(executor) }),
-        ...createWorkspaceContextTools(this.task.id, this.hosts, () => this.operationViews(), this.environment, () => this.assertRemoteActive()),
+        ...createWorkspaceContextTools(this.task.id, this.hosts, () => this.operationViews(), this.environment, () => this.assertRemoteActive(),
+          () => this.shell.jobSummaries()),
         ...this.journal.tools().filter((tool) => tool.name !== 'submit_verification')], this.progress, () => this.operationViews()),
+        { taskId: this.task.id, recorder: this.recorder, jobEvents: () => this.drainJobEvents() }),
       clarification: { ask: (id, questions, signal) => {
         this.assertRemoteActive();
         return this.intents.askClarification(id, questions, signal);
@@ -244,7 +293,7 @@ export class TaskRunner {
       event: taskSessionEvents(this.task.id, { event: (event) => this.signals.event(event), usageBudget: () => this.agent ? this.preparationSnapshot().budget : undefined,
         request: () => ({ count: this.requestCount, started: this.requestStarted }), activity: () => this.publishExecution(),
         compactionFailed: (error) => { if (this.status === 'running') this.setStatus('paused', error); },
-        diagnostic: (event) => this.diagnostic(event), turnEnd: () => this.progress.endTurn() })
+        diagnostic: (event) => this.diagnostic(event), replay: (record) => this.signals.replay?.(record), turnEnd: () => this.progress.endTurn() })
     });
   }
 
@@ -351,12 +400,14 @@ export class TaskRunner {
 
   /** Releases the task's terminals after the conversation has been deleted. */
   dispose(): void {
+    this.invalidateElevation();
     this.reviews.close();
     this.intents.disposeInputQueue();
     this.background.close();
     this.agent?.dispose();
     this.signals.clearCredentials?.();
     this.privileged?.close();
+    this.shell.dispose();
     this.terminalPool.dispose();
   }
 
@@ -388,6 +439,7 @@ export class TaskRunner {
     const host = this.hosts.find((candidate) => candidate.id === hostId);
     if (!host) return;
     this.reviews.invalidate();
+    this.invalidateElevation();
     this.signals.clearCredentials?.();
     host.defaultMode = mode;
     host.protectedReadPaths = [...protectedReadPaths];
@@ -401,6 +453,7 @@ export class TaskRunner {
   updateConversationReviewMode(hostId: string, mode: ReviewMode, revision: number): void {
     if (!this.task.hostIds.includes(hostId)) throw new Error('Host is outside this conversation');
     this.reviews.invalidate();
+    this.invalidateElevation();
     this.task.reviewModesByHost = { ...this.task.reviewModesByHost, [hostId]: mode };
     this.task.reviewRevision = revision;
   }
@@ -427,6 +480,11 @@ export class TaskRunner {
     this.signals.diagnostic?.(safeDiagnostic({ ...event, taskId: this.task.id }));
   }
 
+  /** Completed background-job notifications that ride along on the next tool result. */
+  private drainJobEvents(): JobEventNotification[] {
+    return this.shell.drainJobEvents();
+  }
+
   private assertRemoteActive(): void {
     if (this.remoteBlocked || !['running', 'waiting-review'].includes(this.status)) {
       throw new Error(this.remoteBlocked ?? 'Task is paused; wait for an explicit user continuation.');
@@ -450,6 +508,16 @@ export class TaskRunner {
     this.execution.recordRemoteResult(result);
   }
 
+  /** Credential auto-fill reached the private channel (spec v1.3 §5): the event
+   * carries identifiers only — no secret ever enters the stream or the context. */
+  recordCredentialAutofill(hostId: string, operationId: string): void {
+    const marked = this.shell.markCredentialAutofill(hostId, operationId);
+    this.recorder.record({ taskId: this.task.id, action: 'credential-autofill',
+      params: { hostId, operationId, jobMarked: marked !== undefined },
+      hostId, ...(marked !== undefined ? { terminalId: marked.terminalId, jobId: marked.jobId } : {}),
+      outcome: { status: 'autofilled' }, durationMs: 0 });
+  }
+
   /** Cross-conversation recovery resolves outcomes this task may have created earlier. */
   assertResolvableOutcome(operationId: string): void {
     this.execution.assertResolvableOutcome(operationId);
@@ -470,6 +538,7 @@ export class TaskRunner {
     reviewer = resolveTaskReviewer(this.profile, reviewer);
     if (!this.needsReviewProfile(reviewer)) return;
     this.reviews.invalidate();
+    this.invalidateElevation();
     this.profile = { ...this.profile, reviewer: { ...reviewer,
       revision: Math.max(reviewer.revision, (this.profile.reviewer?.revision ?? 0) + 1) } };
   }
@@ -486,6 +555,7 @@ export class TaskRunner {
   setModel(profile: RuntimeProfile): void {
     if (!this.agent) throw new Error('会话尚未就绪');
     this.reviews.invalidate();
+    this.invalidateElevation();
     void this.intents.stopInputQueue().catch(() => this.blockRemote('切换模型时队列取消未获确认。'));
     this.agent.select(profile);
     this.profile = { ...profile, reviewer: profile.reviewer ? {
@@ -556,6 +626,54 @@ export class TaskRunner {
     this.setStatus(completion.status, completion.summary, completion.resumeReason);
   }
 
+  private async withPublishPackage(host: RuntimeHost, plan: PublishPackageView, signal: AbortSignal,
+    run: (signal: AbortSignal) => ReturnType<RemoteToolDependencies['runOperation']>) {
+    const report = (status: string, errorCode?: string) => this.diagnostic({
+      event: 'publish-package.status', hostId: host.id, sessionId: plan.id, status, errorCode
+    });
+    const fail = (code: string, text: string) => {
+      report('aborted', code);
+      return blockedOperationFeedback(plan.id, code, text);
+    };
+    if (this.activePublishPackage) return fail('publish-package-busy', '当前任务已有发布工作包；未执行新的工作包。');
+    const binding = this.elevationBinding(host);
+    if (!binding) return fail('publish-package-unavailable', '工作包的主机绑定不可用。未执行。');
+    this.activePublishPackage = plan;
+    report('frozen');
+    try {
+      let acknowledged: boolean;
+      try { acknowledged = await this.privileged!.previewPublishPackage!(host, plan, signal); }
+      catch { return fail('publish-package-preview-interrupted', '工作包清单确认被中断。未执行。'); }
+      if (signal.aborted || binding !== this.elevationBinding(host))
+        return fail('publish-package-invalidated', '工作包的安全绑定已变化。未执行。');
+      if (!acknowledged) return fail('publish-package-cancelled', '清单未确认，未提交审批或远端操作。');
+      const current = () => this.activePublishPackage === plan && !signal.aborted && binding === this.elevationBinding(host);
+      const credentials = this.privileged?.openPublishCredentials?.(host, plan, signal, current);
+      const lifetime = credentials ? AbortSignal.any([signal, credentials.signal]) : signal;
+      report('running');
+      try {
+        const outcome = await run(lifetime);
+        report(outcome.isError ? 'aborted' : 'completed', outcome.isError ? lifetime.aborted ? 'package-revoked' : 'item-stopped' : undefined);
+        return outcome;
+      } finally { credentials?.close(); }
+    } catch (error) {
+      report('aborted', 'execution-interrupted');
+      throw error;
+    } finally { if (this.activePublishPackage === plan) this.activePublishPackage = undefined; }
+  }
+
+  invalidateElevation(): void {
+    this.elevationRoutes.invalidate();
+    this.privileged?.revokePublishCredentials?.();
+  }
+
+  private elevationBinding(host: RuntimeHost): string | undefined {
+    const connection = this.privileged?.elevationConnectionGeneration?.(host.id);
+    if (connection === undefined) return undefined;
+    return JSON.stringify([this.elevationRoutes.revision, this.controlVersion, this.task.reviewRevision, this.profile.reviewer?.revision,
+      host.id, host.address, host.port, host.fingerprint, host.username, host.jumpHostId, host.policyRevision, connection]);
+  }
+
   private requestGeneration(): string { return JSON.stringify([this.controlVersion, this.task.reviewRevision, this.profile.reviewer?.revision, this.hosts.map((host) => [host.id, host.policyRevision, this.environment?.snapshot(host.id, host.username).connectionId])]); }
   private publishExecution(): void {
     const model = this.agent?.isStreaming || this.isRunning() ? 'running' : 'idle';
@@ -570,7 +688,7 @@ export class TaskRunner {
 
   private setStatus(status: TaskStatus, summary?: string, resumeReason?: ResumeReason): void {
     this.status = status;
-    if (!this.isRunning()) this.reviews.invalidate('canceled');
+    if (!this.isRunning()) { this.invalidateElevation(); this.reviews.invalidate('canceled'); }
     if (['paused', 'failed', 'human-control', 'recovering', 'answered'].includes(status))
       void this.intents.stopInputQueue().catch(() => this.blockRemote('待投递消息的终止状态保存失败。'));
     this.resumeReason = resumeReason;

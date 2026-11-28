@@ -146,13 +146,14 @@ export interface ReasoningView {
   kind: 'thinking' | 'summary'; redacted?: boolean;
 }
 export interface ReasoningProgress { id: string; createdAt: number; model: { provider: string; modelId: string }; reasoning: ReasoningView }
-export interface TextProgress { id: string; createdAt: number; model: { provider: string; modelId: string }; text: string }
+export interface TextProgress { id: string; createdAt: number; model: { provider: string; modelId: string }; text: string; status?: 'interrupted' }
 
 export interface ConversationMessage {
   source?: 'input' | 'clarification' | 'assistant';
   clarificationToolCallId?: string;
+  inputMode?: 'steer' | 'followUp';
   document?: import('./message-content.js').MessageDocument;
-  reasoning?: ReasoningView; entryId?: string; interruption?: UserInterruption; taskId: string; role: 'agent' | 'user' | 'system'; text: string; createdAt: number; model?: ModelChoice }
+  reasoning?: ReasoningView; entryId?: string; streamId?: string; responseStatus?: 'interrupted'; interruption?: UserInterruption; taskId: string; role: 'agent' | 'user' | 'system'; text: string; createdAt: number; model?: ModelChoice }
 export interface TerminalViewState { cwd?: string; cwdUpdatedAt?: number; id: string; hostId: string; taskId?: string; state: 'agent' | 'human' | 'suspended' | 'closed'; replacementTerminalId?: string }
 export interface ConversationStart { thinkingLevel?: ThinkingLevel; hostId: string | null; message: string; model?: ModelChoice; localSelectionTokens: string[] }
 export interface LocalScope { path: string; kind: 'file' | 'directory' }
@@ -392,6 +393,15 @@ export function retainOperationResolution(previous: OperationView | undefined, i
   return { ...incoming, reconciledAt: previous.reconciledAt, reconciliation: previous.reconciliation };
 }
 
+/** Display-only projection; never an approval or an execution permit. */
+export interface PublishPackageView {
+  id: string;
+  files: readonly {
+    path: string; sha256: string; bytes: number; owner: string; mode: string;
+    operationIds: readonly [string, string, string];
+  }[];
+}
+
 export interface ApprovalView {
   id: string;
   taskId: string;
@@ -406,6 +416,7 @@ export interface ApprovalView {
   targets?: string[];
   recovery?: string;
   preview: string;
+  publishPackage?: PublishPackageView;
   expiresAt: number;
   /** Absolute renewal ceiling enforced by the worker server. */
   hardExpiresAt?: number;
@@ -493,7 +504,9 @@ export type AppEvent =
   | { type: 'agent-lifecycle'; taskId: string; value: import('./agent-lifecycle.js').AgentLifecycleObservation }
   | { type: 'terminal-cwd'; terminalId: string; directory: string; updatedAt: number }
   | { type: 'host-capability-observed'; value: HostCapabilityProfile }
-  | { type: 'terminal-command'; terminalId: string; generation: number; phase: 'start' | 'end' | 'unavailable'; command?: string; exitCode?: number }
+  | { type: 'terminal-command'; terminalId: string; generation: number; phase: 'start' | 'end' | 'unavailable'; command?: string; exitCode?: number;
+      /** Provenance for the local debug replay; absent on renderer-originated events. */
+      taskId?: string; hostId?: string }
   | { type: 'message-preparation'; requestId: string; referenceId?: string; status: 'checking' | 'compressing' | 'ready'; context?: ContextUsageView; summaryRequests?: { used: number; limit: 32 } }
   | { type: 'reasoning-progress'; taskId: string; value: ReasoningProgress | null }
   | { type: 'text-progress'; taskId: string; value: TextProgress | null }
@@ -505,7 +518,7 @@ export type AppEvent =
   | { type: 'logical-context'; taskId: string; value: LogicalHostContext }
   | { type: 'connection-loss'; taskId: string; value: ConnectionLossRecord }
   | { type: 'snapshot'; value: AppSnapshot }
-  | { type: 'terminal-data'; terminalId: string; data: string; operationId?: string }
+  | { type: 'terminal-data'; terminalId: string; data: string; operationId?: string; mode?: 'pipe' }
   | { type: 'terminal-state'; terminalId: string; hostId: string; taskId?: string; state: 'agent' | 'human' | 'suspended' | 'closed' }
   | { type: 'terminal-replaced'; previousTerminalId: string; terminalId: string }
   | ({ type: 'task-message' } & ConversationMessage)
@@ -541,6 +554,9 @@ export interface DesktopAPI {
   snapshot(): Promise<AppSnapshot>;
   /** Version of the packaged application, sourced from apps/desktop/package.json. */
   appVersion(): Promise<string>;
+  /** True while CLOUDHELM_UNREVIEWED=1 explicitly disables the review chain;
+   * safety controls render disabled until the switch is turned off. */
+  unreviewedSafety: boolean;
   addHost(host: HostDraft, credentials?: HostCredentialsPatch): Promise<HostView>;
   editHost(hostId: string, host: HostDraft, newSecret?: string, credentials?: HostCredentialsPatch): Promise<HostView>;
   testHostConnection(input: HostConnectionTestInput): Promise<HostConnectionTestResult>;

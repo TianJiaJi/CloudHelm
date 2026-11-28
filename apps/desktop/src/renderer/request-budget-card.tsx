@@ -4,9 +4,9 @@ import styles from './ui.module.css';
 
 /** Display backend state only. A click requests a grant; it does not locally
  * refill counters, clear a pause, or dispatch a separate resume request. */
-export function RequestBudgetCard({ task, execution, report }: {
-  task: TaskView; execution?: ExecutionView; report(message: string): void;
-}): React.JSX.Element {
+export function RequestBudgetCard({ task, execution, report, mode }: {
+  task: TaskView; execution?: ExecutionView; report(message: string): void; mode?: 'action' | 'details';
+}): React.JSX.Element | null {
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const binding = useRef<ExtendRequestBudget | null>(null);
@@ -26,6 +26,7 @@ export function RequestBudgetCard({ task, execution, report }: {
     } catch (error) { report(error instanceof Error ? error.message : String(error)); }
     finally { pending.current = false; setBusy(false); }
   };
+  if (mode === 'action' && !exhausted || mode === 'details' && exhausted) return null;
   return <div className={styles.agentActivity} role="status">
     <span>{budget ? `本轮请求 ${budget.roundUsed}/${budget.roundLimit} · 累计 ${budget.totalUsed}`
       : `累计请求 ${task.requestCount} · 轮次额度待后端确认`}</span>

@@ -366,7 +366,7 @@ describe('unknown 自动探测（直连调度器矩阵）', () => {
     expect(f.blockCalls).toEqual([]);
   });
 
-  it('keeps the unknown host write lock: later writes on the same host are refused before dispatch, the read-only probe is not', async () => {
+  it('keeps the unknown host write lock: later writes on the same host are refused before dispatch and suspend the task, the read-only probe is not', async () => {
     const f = directHarness();
     const u = f.op('u6a', RESTART, f.host1, UNIT);
     f.scripts.set(RESTART, (operation) => ({ operationId: operation.id, status: 'unknown', stdoutTail: '', effects: 'possible' }));
@@ -379,7 +379,7 @@ describe('unknown 自动探测（直连调度器矩阵）', () => {
     expect(w3Feedback.isError).toBe(true);
     expect(w3Feedback.details).toMatchObject({ code: 'unresolved-prior-operation', status: 'not-executed' });
     expect(f.executorCalls.map(commandOf)).toEqual([RESTART, serviceQuery(UNIT)]);
-    expect(f.blockCalls).toEqual([]);
+    expect(f.blockCalls).toEqual([{ reason: expect.stringContaining('尚未核验的远端操作'), human: false, resumeReason: 'verify' }]);
   });
 
   it('returns bounded redacted evidence that inherits the delegation but carries no toolCallId', async () => {

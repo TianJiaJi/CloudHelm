@@ -34,7 +34,7 @@ it('shares a real worker lock across two Pi sessions and restores the durable un
   async function start(command: string, worker = f.server) {
     let requests = 0;
     const model = await openAiFixture(async () => ++requests === 1
-      ? { calls: [{ id: 'run', name: 'run_remote', arguments: { hostId: host.id, command } }] }
+      ? { calls: [{ id: 'run', name: 'shell', arguments: { action: 'exec',  hostId: host.id, command } }] }
       : { text: '只说明后端实际结果，不重放。' });
     models.push(model);
     const task = f.task(command);

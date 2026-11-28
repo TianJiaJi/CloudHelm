@@ -42,6 +42,7 @@ export class InteractionCoordinator {
       return false;
     }
     if (request.kind === 'confirmation' && !request.choices?.includes(answer)) return false;
+    if ((request.kind === 'secret' || request.kind === 'otp') && answer === '') return false;
     this.pending.delete(requestId);
     clearTimeout(pending.timeout);
     this.publisher.closed(requestId);

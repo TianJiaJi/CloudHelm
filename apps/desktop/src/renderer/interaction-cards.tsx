@@ -30,6 +30,14 @@ export function ApprovalCard({ approval, host, report }: { approval: ApprovalVie
     <small>{host} · {!softExpired ? '等待你的决定' : decidable ? '已超时，请尽快决定或续期' : '请求已过期'}</small><p>{approval.explanation}</p>
     <small>执行账号：{approval.account ?? '未知'} · 工作目录：{approval.cwd ?? '未知'} · 影响：{approval.impact === 'high' ? '高' : approval.impact === 'unknown' ? '尚不明确' : '一般'}</small>
     <small>操作目标：{approval.targets?.length ? approval.targets.join('、') : '未识别到具体文件或资源路径'}</small>
+    {approval.publishPackage && <details open>
+      <summary>特权发布工作包 · 只批准当前操作</summary>
+      <ol>{approval.publishPackage.files.map((file) => <li key={file.operationIds[0]}>
+        {file.path} · {file.bytes} 字节 · {file.owner} {file.mode}
+        {file.operationIds.includes(approval.operationId) && <strong> · 当前文件</strong>}
+        <br /><small>SHA-256：{file.sha256}</small>
+      </li>)}</ol>
+    </details>}
     <div className={styles.reviewCommand}><small>待批准的完整操作</small><pre>{approval.preview}</pre></div>
     {approval.recovery && <p>{approval.recovery}</p>}
     {approval.hardExpiresAt !== undefined && <small>剩余续期 {renewalsLeft}/{MAX_APPROVAL_RENEWALS} 次、最晚 {new Date(approval.hardExpiresAt).toTimeString().slice(0, 5)} 截止</small>}
@@ -43,7 +51,7 @@ export function InputCard({ input, host, report, later }: { input: InputRequestV
   const expired = useExpired(input.expiresAt);
   const sensitive = input.kind === 'secret' || input.kind === 'otp';
   function submit(value: string): void {
-    if (expired || busy) return;
+    if (expired || busy || !value) return;
     setBusy(true); setAnswer('');
     void capture(() => window.cloudhelm.answerInput(input.id, value), report).finally(() => setBusy(false));
   }

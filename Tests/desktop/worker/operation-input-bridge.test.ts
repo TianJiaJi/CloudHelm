@@ -73,6 +73,8 @@ describe('ordinary sudo commands with isolated authentication', () => {
     const f = fixture('sudo od -c /root/test/test'); await f.ready();
     f.channel.emit('Password: '); expect(f.requests).toHaveLength(0);
     f.auth(); expect(f.requests).toHaveLength(1);
+    expect(f.requests[0]!.reason).toContain('sudo od -c /root/test/test');
+    expect(f.requests[0]!.reason).toContain('Install service');
     expect(await f.coordinator.answer(f.requests[0]!.id, 'one-password')).toBe(true);
     expect(f.channel.answers).toEqual([{ id: 'challenge-0', answer: 'one-password' }]);
     expect(f.channel.commands).toEqual(['sudo od -c /root/test/test']);
@@ -219,6 +221,7 @@ describe('backend-built su wrap with isolated root authentication', () => {
     expect(f.requests).toEqual([]);
     f.auth();
     expect(f.requests[0]!).toMatchObject({ kind: 'secret', recipient: 'su', prompt: 'su 身份验证' });
+    expect(f.requests[0]!.reason).toContain('cat /root/test');
     expect(await f.coordinator.answer(f.requests[0]!.id, 'root-password')).toBe(true);
     expect(f.channel.answers).toEqual([{ id: 'challenge-0', answer: 'root-password' }]);
     expect(f.channel.writes).toEqual([]);

@@ -23,11 +23,15 @@ import { createTaskApprovals } from './task-approval.js';
 import { createTaskRiskEvaluator } from './task-review-client.js';
 import type { TaskReviewLifetime } from './task-review-lifetime.js';
 import type { TaskSignals } from './task-signals.js';
+import { unreviewedMode } from './unreviewed-mode.js';
 import type { TaskProgress } from './task-progress.js';
 import { reviewDeniedOperation } from './task-denial-review.js';
 import type { VerificationRoundTracker } from './verification-round.js';
 import { verificationSource } from './verification-source.js';
 import type { WorkJournal } from './work-journal.js';
+
+/** The host write lock refused a write; the recovery card owns the next step. */
+const UNRESOLVED_WRITE_PAUSE = '主机写入已锁定：存在尚未核验的远端操作，本次写入未发送。已暂停，请在恢复卡处置后手动继续。';
 
 export interface ExecutionSchedulerDeps {
   task: TaskView;
@@ -79,6 +83,7 @@ export class ExecutionScheduler {
   resetDiagnosisOnly(): void { this.diagnosisOnly = undefined; }
 
   private restrictToDiagnosis(reason: DiagnosisRestriction): void {
+    if (unreviewedMode) return;
     if (this.diagnosisOnly === reason) return;
     this.diagnosisOnly = reason;
     this.deps.publishExecution();
@@ -135,7 +140,11 @@ export class ExecutionScheduler {
       onRetry: (previousOperationId, nextAttempt) => this.diagnostic({ event: 'operation.retry', operationId: previousOperationId,
         attempt: nextAttempt, failureKind: 'not-dispatched', hostId: operation.scope.hostId })
     }, operation);
-    if ('feedback' in final) return final.feedback;
+    if ('feedback' in final) {
+      if (final.feedback.blockCode === 'unresolved-prior-operation')
+        this.deps.blockRemote(UNRESOLVED_WRITE_PAUSE, false, 'verify');
+      return final.feedback;
+    }
     operation = final.operation;
     const outcome = final.outcome;
     const result = outcome.result!;
@@ -148,9 +157,13 @@ export class ExecutionScheduler {
     } else if (result.status === 'unknown') {
       const findings = await this.deps.probeUnknown?.(operation, signal);
       if (findings) return appendProbeFindings(operationToolResult(result, hostLabel, outcome.readOnly, operation.scope, logicalContext), findings);
-      if (outcome.readOnly === true || !this.deps.terminal.isAgentOwner(operation.scope.terminalId)) {
-        this.deps.blockRemote('远端操作结果未知，已暂停。请先核验，避免重复执行。', false, 'verify');
-      } else this.restrictToDiagnosis('outcome-unverified');
+      if (!unreviewedMode) {
+        if (outcome.readOnly === true || !this.deps.terminal.isAgentOwner(operation.scope.terminalId)) {
+          this.deps.blockRemote('远端操作结果未知，已暂停。请先核验，避免重复执行。', false, 'verify');
+        } else this.restrictToDiagnosis('outcome-unverified');
+      }
+    } else if (result.status === 'failed' && result.failureKind === 'unresolved-prior-operation') {
+      this.deps.blockRemote(UNRESOLVED_WRITE_PAUSE, false, 'verify');
     } else if (!this.deps.terminal.isAgentOwner(operation.scope.terminalId)) {
       this.deps.blockRemote('远端终端已暂停或被接管，请核验后手动继续。');
     } else if (result.status === 'failed' && result.effects === 'possible' && outcome.readOnly !== true) {
@@ -204,6 +217,7 @@ export class ExecutionScheduler {
 
   /** Same fact the host write lock uses, checked before an approval card or AI review. */
   private pendingOutcomeBlocker(hostId: string): string | undefined {
+    if (unreviewedMode) return undefined;
     const unresolved = this.operationViews().find((operation) => operation.hostId === hostId && operationNeedsVerification(operation));
     return unresolved
       ? `A previous operation on this host (${unresolved.id}, ${unresolved.status}) still has an unresolved remote outcome; writes are locked until it is verified.`
@@ -282,6 +296,7 @@ export class ExecutionScheduler {
     return new SafetyGate({
       analyzer: this.deps.analyzer,
       scripts: this.deps.scripts,
+      unreviewed: () => unreviewedMode,
       reviewSignal: () => this.deps.reviews.signal(),
       // An explicitly configured dedicated reviewer (selection kind model/jev)
       // keeps the independent-review port; the same model or an unconfigured

@@ -74,6 +74,14 @@ it('keeps pending clarification controls visible', () => {
     status: 'pending', questions: [{ id: 'env', prompt: 'Which environment?' }] };
   expect(group([operation], settled, messages, [question])[0]!.foldable).toBe(false);
 });
+it('keeps delivered steering in the same turn but opens a new one for a follow-up', () => {
+  const steer: ConversationMessage = { taskId: task.id, role: 'user', source: 'input', inputMode: 'steer', entryId: 'steer', text: '补充范围', createdAt: 4 };
+  const follow: ConversationMessage = { ...steer, inputMode: 'followUp', entryId: 'follow', text: '继续检查', createdAt: 6 };
+  const turns = group([operation], settled, [...messages, steer, follow]);
+  expect(turns).toHaveLength(2);
+  expect(turns[0]?.supplements.map((entry) => entry.value.entryId)).toEqual(['steer']);
+  expect(turns[1]?.input?.value.entryId).toBe('follow');
+});
 it('includes all operations rather than only the most recent six', () => {
   expect(group(Array.from({ length: 9 }, (_, i) => ({ ...operation, id: `op-${i}` })))[0]!.operationCount).toBe(9);
 });

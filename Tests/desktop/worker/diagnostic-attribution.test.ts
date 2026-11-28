@@ -42,8 +42,8 @@ it('keeps chat, command/file bodies, output and raw error prose out of productio
   const operation = eventDiagnostic({ event: { type: 'operation', value: { id: 'op', taskId: 'task', hostId: 'host', kind: 'command',
     preview: sentinel, outputTail: sentinel, status: 'succeeded', readOnly: true, effects: 'none', createdAt: 1 } } });
   const failure = eventDiagnostic({ event: { type: 'task-status', taskId: 'task', status: 'failed', summary: sentinel, resumeReason: 'model' } });
-  const tool = taskToolDiagnostic({ type: 'tool-start', id: 'call', name: 'write_remote_file', args: { path: '/safe/file', content: sentinel } });
-  const command = taskToolDiagnostic({ type: 'tool-start', id: 'command', name: 'run_remote', args: { command: sentinel } });
+  const tool = taskToolDiagnostic({ type: 'tool-start', id: 'call', name: 'file', args: { action: 'write', path: '/safe/file', content: sentinel } });
+  const command = taskToolDiagnostic({ type: 'tool-start', id: 'command', name: 'shell', args: { action: 'exec', command: sentinel } });
   expect(JSON.stringify([chat, operation, failure, tool, command])).not.toContain(sentinel);
   expect(chat).toMatchObject({ size: Buffer.byteLength(sentinel) });
   expect(operation).toMatchObject({ readOnly: true, classification: 'effect-free' });

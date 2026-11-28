@@ -2,6 +2,7 @@ import path from 'node:path';
 import { isPackagerTransaction } from './command-code-execution.js';
 import { isSudo, sudoOwnOptions, sudoTarget, supportsSudo } from './sudo-plan.js';
 import { isSu } from './su-plan.js';
+import { matchesPublishRecipe } from './publish-plan.js';
 import type { CommandAnalysis, ProposedOperation } from './model.js';
 
 /** Wrapper commands can hide authentication or a detached child behind one
@@ -82,8 +83,11 @@ export function nativePtySudoEligible(operation: ProposedOperation, analysis: Co
  * su call plus the backend body shape instead. Not a safety verdict. */
 export function nativePtySuEligible(operation: ProposedOperation, analysis: CommandAnalysis): boolean {
   if (operation.kind !== 'command' || operation.privilege !== 'root' || operation.executionMode
-    || operation.processControl || operation.scope.sessionId || analysis.hasError || analysis.hasExpansion
+    || operation.processControl || operation.scope.sessionId || analysis.hasError
     || analysis.hasPipeline || analysis.hasRedirection) return false;
+  // Only the exact backend-built publish recipe may contain its fixed shell
+  // substitutions. Merely setting privilege=root never permits expansion.
+  if (operation.publishRecipe ? !matchesPublishRecipe(operation.command, operation.publishRecipe) : analysis.hasExpansion) return false;
   const call = analysis.calls[0];
   if (!call || !isSu(call) || call.redirects || call.args.length !== 6) return false;
   const [login, shellFlag, shellPath, user, commandFlag, body] = call.args;

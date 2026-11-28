@@ -146,6 +146,10 @@ function registerIpc(): void {
   ipcMain.handle('cloudhelm:save-layout-settings', (_event, settings: Parameters<DesktopAPI['saveLayoutSettings']>[0]) => saveLayoutSettings(store, settings));
   // Same synchronous bootstrap as the theme: the renderer knows its layout before first paint.
   ipcMain.on('cloudhelm:initial-layout', (event) => { event.returnValue = layoutSettings(store); });
+  // 免审模式开关：renderer 在首帧前同步读取，用于置灰安全控件。
+  ipcMain.on('cloudhelm:initial-unreviewed', (event) => {
+    event.returnValue = process.env.CLOUDHELM_UNREVIEWED === '1';
+  });
   ipcMain.handle('cloudhelm:outbound-limit', () => state.outboundLimit());
   ipcMain.handle('cloudhelm:save-outbound-limit', (_event, cap: number | null) => state.saveOutboundLimit(cap));
   ipcMain.handle('cloudhelm:read-clipboard', () => clipboard.readText());
@@ -277,6 +281,7 @@ void app.whenReady().then(async () => {
   diagnostics.write({ event: 'runtime.started', level: 'info' });
   runtime = new RuntimeBridge((event) => {
     if (!state.acceptsEvent(event)) return;
+    if (event.type === 'terminal-command') debugReplay?.terminalCommand(event);
     if (event.type === 'terminal-command' || event.type === 'terminal-data' || event.type === 'terminal-state') references.record(event);
     state.record(event);
     if (event.type === 'operation') debugReplay?.operation(event.value);
@@ -284,7 +289,7 @@ void app.whenReady().then(async () => {
       && (event.type === 'approval-open' || event.type === 'input-open' || event.type === 'approval-reminder')) {
       new Notification({ title: 'CloudHelm', body: event.type === 'approval-reminder' ? '一项审批已超时，请尽快处理或续期。' : 'AI 需要你处理一项请求。' }).show();
     }
-  }, (taskId, operationId, cursor) => state.readOperationLog(taskId, operationId, cursor), () => { diagnostics.write({ event: 'runtime.stopped', level: 'error' }); state.runtimeStopped(); }, (event) => { diagnostics.write(event); debugReplay?.diagnostic(event); }, (command) => state.requestBudget(command), (operation) => {
+  }, (taskId, operationId, cursor) => state.readOperationLog(taskId, operationId, cursor), () => { diagnostics.write({ event: 'runtime.stopped', level: 'error' }); state.runtimeStopped(); }, (event) => { diagnostics.write(event); debugReplay?.diagnostic(event); }, (record) => debugReplay?.modelPayload(record), (command) => state.requestBudget(command), (operation) => {
     state.commitOperation(operation);
     debugReplay?.operation(operation);
   }, (value) => {

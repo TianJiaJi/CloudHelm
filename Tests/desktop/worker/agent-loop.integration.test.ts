@@ -25,15 +25,15 @@ describe('Pi agent loop over a real loopback SSH session', () => {
       if (request.review) return { text: 'ALLOW' };
       mainRequestCount++;
       switch (mainRequestCount) {
-        case 1: return { calls: [{ id: 'inspect', name: 'run_remote', arguments: {
+        case 1: return { calls: [{ id: 'inspect', name: 'shell', arguments: { action: 'exec', 
           hostId: 'local-fixture', command: 'pwd', cwd: root
         } }] };
         case 2:
           await secondRequestHold;
-          return { calls: [{ id: 'write', name: 'write_remote_file', arguments: {
-            hostId: 'local-fixture', path: file, content: expectedContent, cwd: root
+          return { calls: [{ id: 'write', name: 'file', arguments: {
+            action: 'write', hostId: 'local-fixture', path: file, content: expectedContent
           } }] };
-        case 3: return { calls: [{ id: 'verify', name: 'run_remote', arguments: {
+        case 3: return { calls: [{ id: 'verify', name: 'shell', arguments: { action: 'exec', 
           hostId: 'local-fixture', command: `cat ${shellQuote(file)}`, cwd: root
         } }] };
         case 4: {

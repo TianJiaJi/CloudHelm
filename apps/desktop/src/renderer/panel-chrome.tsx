@@ -12,7 +12,8 @@ export function PanelChrome({ snapshot, host, conversation, children }: {
   return <section className={panelStyles.panel} aria-label="AI 助手面板">
     <AgentPanelHeader snapshot={snapshot} conversation={conversation} hostId={host?.id} />
     <div className={panelStyles.assistantContext}><span><StatusDot active={host?.status === 'connected'} />{host ? `${host.label} · ${host.username}` : '自由对话'}</span>
-      <small>{host ? <><Icon name="shield" size={12} />{reviewLabel[conversation?.reviewModesByHost?.[host.id] ?? host.defaultMode]}</> : '未授权远端操作'}</small></div>
+      <small>{window.cloudhelm.unreviewedSafety ? <><Icon name="shield" size={12} />免审模式 · 审核已停用</>
+        : host ? <><Icon name="shield" size={12} />{reviewLabel[conversation?.reviewModesByHost?.[host.id] ?? host.defaultMode]}</> : '未授权远端操作'}</small></div>
     {children}
   </section>;
 }

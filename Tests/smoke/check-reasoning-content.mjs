@@ -14,7 +14,12 @@ export async function checkReasoningContent(page, screenshot) {
     window.fixture.reasoningSnapshot = snapshot;
     window.fixture.inject({ type: 'snapshot', value: structuredClone(snapshot) });
   });
+  const process = page.locator('details[class*="turnProcess"]').last();
   const card = page.getByRole('region', { name: '思考内容', exact: true });
+  await process.locator(':scope > summary').waitFor();
+  assert.equal(await process.getAttribute('open'), null);
+  assert.equal(await card.count(), 0, 'Thinking is disclosed through the turn process');
+  await process.locator(':scope > summary').click();
   await card.getByText('正在接收…', { exact: true }).waitFor();
   assert.equal(await card.locator('details').count(), 0, 'Reasoning has no extra collapsible wrapper');
   assert.equal(await card.getByRole('button').count(), 1);
@@ -64,7 +69,7 @@ export async function checkReasoningContent(page, screenshot) {
     window.fixture.inject({ type: 'snapshot', value: structuredClone(snapshot) });
   });
   await page.getByRole('region', { name: '思考摘要', exact: true }).getByText('已中断', { exact: true }).waitFor();
-  await page.getByRole('region', { name: '思考内容', exact: true }).last().getByRole('button').click();
-  await page.getByText('此响应未返回可展示的思考内容。', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('region', { name: '思考内容', exact: true }).count(), 1, 'An unavailable view must not add an empty reasoning card');
+  await page.getByText('这是正常回答。', { exact: true }).waitFor();
   await screenshot('reasoning-completed-and-unavailable.png');
 }

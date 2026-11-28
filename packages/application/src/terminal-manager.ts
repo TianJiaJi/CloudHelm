@@ -32,27 +32,44 @@ interface TerminalRecord {
   channel: RawTerminal;
   pending?: PendingCommand;
   commandRunning?: boolean;
+  /** An idle synthetic prompt is rendered and the cursor sits on its line. */
+  promptPending?: boolean;
+  /** Whether the next rendered byte would start a new output line. */
+  lineAtStart: boolean;
+  /** Working directory rendered by the latest synthetic prompt. */
+  promptCwd?: string;
 }
 
 export interface TerminalEvents {
   cwd?(terminalId: string, directory: string): void;
   command?(terminalId: string, generation: number, event: { phase: 'start' | 'end' | 'unavailable'; command?: string; exitCode?: number }): void;
-  data(terminalId: string, data: string, operationId?: string): void;
+  data(terminalId: string, data: string, operationId?: string, mode?: 'pipe'): void;
   completed?(result: OperationResult): void;
   processStarted?(terminalId: string, operationId: string, generation: number, pid: number): void;
   state(terminalId: string, owner: Owner): void;
+  /** Login identity for the synthetic prompt of agent terminals; absent hosts fall back to a bare "$ ". */
+  promptIdentity?(hostId: string): { user: string; host: string } | undefined;
+}
+
+/** Bash-style \W for the synthetic prompt: home collapses to ~, otherwise the last path segment. */
+function displayDirectory(cwd: string, home: string): string {
+  const directory = cwd.startsWith('/') ? cwd : home;
+  if (directory === home) return '~';
+  const segment = /[^/]+$/u.exec(directory.replace(/\/+$/u, ''))?.[0] ?? '';
+  return segment || '/';
 }
 
 /** Sole writer to SSH PTYs; review grants never bypass the current ownership generation. */
 export class TerminalManager implements TerminalLease, OperationExecutor {
   private readonly terminals = new Map<string, TerminalRecord>();
   private readonly listeners = new Map<string, Set<(data: string) => void>>();
+  private readonly authListeners = new Map<string, Set<(challenge: { id: string; prompt?: string }) => void>>();
 
   constructor(private readonly events: TerminalEvents) {}
 
   open(hostId: string, channel: RawTerminal, taskId?: string, home = '/'): string {
     const terminal: TerminalRecord = {
-      id: randomUUID(), hostId, taskId, home, generation: 1, owner: taskId ? 'agent' : 'human', channel
+      id: randomUUID(), hostId, taskId, home, generation: 1, owner: taskId ? 'agent' : 'human', channel, lineAtStart: true
     };
     this.terminals.set(terminal.id, terminal);
     channel.onCommand?.((event) => { terminal.commandRunning = event.phase === 'start'; this.events.command?.(terminal.id, terminal.generation, event); });
@@ -60,7 +77,7 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
       if (terminal.owner !== 'human' || terminal.taskId || !directory.startsWith('/') || directory.length > 4096 || /[\u0000-\u001f\u007f]/u.test(directory)) return;
       terminal.home = directory; this.events.cwd?.(terminal.id, directory);
     });
-    channel.onData((data) => this.receive(terminal, data));
+    channel.onData((data, mode) => this.receive(terminal, data, mode));
     channel.onDisplay?.((data) => this.events.data(terminal.id, data));
     channel.onClose(() => this.closeRecord(terminal));
     channel.onExecutionFailure?.((failure) => { if (terminal.pending) terminal.pending.failure = failure; });
@@ -74,6 +91,12 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
     });
     channel.onExit?.((code) => this.complete(terminal, code));
     channel.onObservationTimeout?.(() => this.expireObservation(terminal));
+    // Fan out the channel's single authentication slot: the pending operation's
+    // credential channel and pure observers (shell runtime, spec v1.3 §5) both
+    // subscribe; answering stays with the operation-bound subscriber.
+    channel.onAuthentication?.((challenge) => {
+      for (const listener of this.authListeners.get(terminal.id) ?? []) listener(challenge);
+    });
     this.events.state(terminal.id, terminal.owner);
     return terminal.id;
   }
@@ -96,9 +119,14 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
   }
 
   subscribeAuthentication(id: string, listener: (challenge: { id: string; prompt?: string }) => void): () => void {
-    const channel = this.require(id).channel;
-    channel.onAuthentication?.(listener);
-    return () => channel.onAuthentication?.(() => {});
+    this.require(id);
+    const set = this.authListeners.get(id) ?? new Set<(challenge: { id: string; prompt?: string }) => void>();
+    set.add(listener);
+    this.authListeners.set(id, set);
+    return () => {
+      set.delete(listener);
+      if (!set.size) this.authListeners.delete(id);
+    };
   }
 
   answerAuthentication(id: string, operationId: string, challengeId: string, answer: string | null): boolean {
@@ -115,6 +143,22 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
   }
 
   hasPending(id: string): boolean { return !!this.terminals.get(id)?.pending; }
+  pendingOperation(id: string): string | undefined { return this.terminals.get(id)?.pending?.operationId; }
+  pendingPid(id: string): number | undefined { return this.terminals.get(id)?.pending?.pid; }
+
+  /** Foreground interrupt for the agent shell tool (spec v1.3 §3.6): delivers
+   * the same \\u0003 the user stop button uses, bound to one pending operation.
+   * Unlike the user stop, ownership is preserved so the job can observe the
+   * real exit code; stopRequested keeps the signal single-shot. */
+  interruptPending(id: string, operationId: string): boolean {
+    const terminal = this.require(id);
+    const pending = terminal.pending;
+    if (!pending || pending.operationId !== operationId || terminal.owner !== 'agent' || pending.stopRequested) return false;
+    pending.stopRequested = true;
+    try { terminal.channel.write('\u0003'); } catch (error) { pending.stopRequested = false; throw error; }
+    return true;
+  }
+
   pendingOperations(taskId: string): string[] {
     return [...this.terminals.values()].flatMap((terminal) => terminal.taskId === taskId && terminal.pending ? [terminal.pending.operationId] : []);
   }
@@ -134,6 +178,7 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
   takeOver(id: string): void {
     const terminal = this.require(id);
     if (terminal.owner !== 'agent' && terminal.owner !== 'suspended') return;
+    this.breakPromptLine(terminal);
     terminal.generation++;
     terminal.owner = 'human';
     terminal.channel.takeOver?.();
@@ -149,6 +194,7 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
   suspend(id: string): void {
     const terminal = this.require(id);
     if (terminal.owner !== 'agent') return;
+    this.breakPromptLine(terminal);
     terminal.generation++;
     terminal.owner = 'suspended';
     if (terminal.pending && !terminal.pending.reported) {
@@ -243,9 +289,10 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
             logRef: terminal.id, remoteCompletion });
         }
       }, { once: true });
-      if (!terminal.channel.onDisplay) this.events.data(terminal.id, `$ ${operation.command}\r\n`);
+      this.echoCommand(terminal, operation.command, operation.scope.cwd);
       void terminal.channel.execute!(operation.command, operation.scope.cwd, current,
         { sudoAuthorization: operation.privilege === 'root', executionChannel: operation.executionChannel,
+           ...(operation.publishRecipe ? { publishRecipe: operation.publishRecipe } : {}),
           ...(options?.claimStart ? { claimStart: options.claimStart } : {}) }).catch((error: unknown) => {
         this.receive(terminal, error instanceof Error ? error.message : 'Command transport failed');
         if (error instanceof CommandNotStartedError && terminal.pending === pending) {
@@ -256,11 +303,56 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
     });
   }
 
-  private receive(terminal: TerminalRecord, data: string): void {
+  private receive(terminal: TerminalRecord, data: string, mode?: 'pipe'): void {
     const pending = terminal.pending;
-    this.events.data(terminal.id, data, pending?.operationId);
+    // Late channel output must never glue onto the rendered idle prompt line.
+    if (data && terminal.promptPending && !pending) {
+      terminal.promptPending = false;
+      terminal.lineAtStart = true;
+      this.events.data(terminal.id, '\r\n');
+    }
+    if (data) terminal.lineAtStart = data.endsWith('\n');
+    if (mode) this.events.data(terminal.id, data, pending?.operationId, mode);
+    else this.events.data(terminal.id, data, pending?.operationId);
     pending?.capture.push(data);
     for (const listener of this.listeners.get(terminal.id) ?? []) listener(data);
+  }
+
+  /** Synthetic prompt echo for agent terminals: native execution channels run
+   * without an interactive shell, so the reviewed command is rendered locally,
+   * display-only — never captured, replayed to the model, or written remotely. */
+  private echoCommand(terminal: TerminalRecord, command: string, cwd: string): void {
+    const prompt = this.promptPrefix(terminal, cwd);
+    this.events.data(terminal.id, terminal.promptPending
+      ? `${command}\r\n`
+      : `${prompt}${command}\r\n`);
+    terminal.promptPending = false;
+    terminal.promptCwd = cwd;
+    terminal.lineAtStart = true;
+  }
+
+  /** Idle prompt after an agent command completes, mirroring an interactive
+   * shell's waiting prompt in the directory of the finished command. */
+  private emitIdlePrompt(terminal: TerminalRecord): void {
+    const prompt = this.promptPrefix(terminal, terminal.promptCwd);
+    this.events.data(terminal.id, `${terminal.lineAtStart ? '' : '\r\n'}${prompt}`);
+    terminal.promptPending = true;
+    terminal.lineAtStart = false;
+  }
+
+  private promptPrefix(terminal: TerminalRecord, cwd?: string): string {
+    const identity = this.events.promptIdentity?.(terminal.hostId);
+    if (!identity) return '$ ';
+    return `[${identity.user}@${identity.host} ${displayDirectory(cwd ?? terminal.home, terminal.home)}]$ `;
+  }
+
+  /** Real output or a real interactive shell prompt takes over the line the
+   * synthetic idle prompt occupies; drop the flag and start a fresh line. */
+  private breakPromptLine(terminal: TerminalRecord): void {
+    if (!terminal.promptPending) return;
+    terminal.promptPending = false;
+    terminal.lineAtStart = true;
+    this.events.data(terminal.id, '\r\n');
   }
 
   /** Bounded foreground run observation expired: release the tool call with
@@ -292,6 +384,7 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
       exitCode, ...pending.capture.snapshot(), logRef: terminal.id };
     this.events.completed?.(result);
     if (!pending.reported) pending.settle(result);
+    if (terminal.owner === 'agent') this.emitIdlePrompt(terminal);
   }
 
   private closeRecord(terminal: TerminalRecord): void {
@@ -301,6 +394,7 @@ export class TerminalManager implements TerminalLease, OperationExecutor {
     this.complete(terminal, undefined);
     this.events.state(terminal.id, 'closed');
     this.listeners.delete(terminal.id);
+    this.authListeners.delete(terminal.id);
     this.terminals.delete(terminal.id);
   }
 

@@ -14,9 +14,9 @@ vi.mock('electron', async () => {
 });
 afterEach(() => vi.useRealTimers());
 
-function setup(budget?: ConstructorParameters<typeof RuntimeBridge>[4], commit?: ConstructorParameters<typeof RuntimeBridge>[5], inputCommit?: ConstructorParameters<typeof RuntimeBridge>[6]) {
+function setup(budget?: ConstructorParameters<typeof RuntimeBridge>[5], commit?: ConstructorParameters<typeof RuntimeBridge>[6], inputCommit?: ConstructorParameters<typeof RuntimeBridge>[7]) {
   const onEvent = vi.fn(); const readLog = vi.fn(() => ({ text: '', nextCursor: 0, more: false })); const stopped = vi.fn();
-  const bridge = new RuntimeBridge(onEvent, readLog, stopped, undefined, budget, commit, inputCommit);
+  const bridge = new RuntimeBridge(onEvent, readLog, stopped, undefined, undefined, budget, commit, inputCommit);
   return { bridge, onEvent, readLog, stopped, child: fixture.child };
 }
 

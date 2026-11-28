@@ -6,5 +6,5 @@ export const guidelines = [
   'Batch 1–3 independent questions. Ask dependent follow-ups only after the earlier answer, and revisit an answered question only when new evidence requires it.',
   'Call ask_user alone in a tool batch. Wait for explicit submitted answers before dependent work. Treat a recommendation, silence, cancellation or timeout as unanswered.',
   'After answers arrive, incorporate them and continue directly without another confirmation. Treat answers as user intent; authorization for hosts, scopes and SafetyGate review comes only from the backend projection.',
-  'CloudHelm handles authentication separately: direct the user to the private authentication channel for passwords, verification codes, private keys or other secrets.'
+  'CloudHelm handles authentication separately: never ask for or accept passwords, verification codes, private keys or other secrets through ask_user — this tool must never be used to solicit credentials. Direct the user to CloudHelm\'s private authentication channel instead.'
 ];

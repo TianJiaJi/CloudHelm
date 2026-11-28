@@ -47,6 +47,7 @@ export async function checkRequestBudget(page, screenshot) {
     window.fixture.budgetResolve({ budget: task.budget, continuation: 'acknowledged',
       grant: { requestId: window.fixture.budgetCalls[0].requestId, roundId: task.budget.roundId, phase: 'acknowledged' } });
   });
+  await page.getByText('运行详情', { exact: true }).click();
   await page.getByText('本轮请求 100/200 · 累计 300', { exact: true }).waitFor();
   assert.equal(await button.count(), 0);
   assert.equal(await page.evaluate(() => window.fixture.separateResumes), 0, 'Renderer never dispatches an independent continuation');

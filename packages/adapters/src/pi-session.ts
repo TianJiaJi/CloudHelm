@@ -22,9 +22,15 @@ import { openSessionStorage } from './pi-session-storage.js';
 import { installSessionModel, isolatedModelRuntime, resolveSessionModel } from './pi-session-model.js';
 import { description, guidelines } from './pi-extensions/ask-user/prompts.js';
 import { assertUnchangedToolArguments, toPiTool } from './pi-tool-validation.js';
+import { captureRequestPayload } from './pi-request-payload.js';
 import askUser, { ASK_CHANNEL, askUserParameters, type AskBridgeEvent } from './pi-extensions/ask-user/index.js';
 
-const conversationSystemPrompt = (prompt: string) => [prompt, description, ...guidelines].join('\n');
+const clarificationGuidance = [description, ...guidelines].join('\n');
+function conversationSystemPrompt(prompt: string, prefix?: string): string {
+  if (prefix === undefined) return [prompt, clarificationGuidance].join('\n');
+  if (!prefix || !prompt.startsWith(prefix)) throw new Error('CloudHelm stable system prefix is missing or changed');
+  return `${prefix}${clarificationGuidance}\n\n${prompt.slice(prefix.length)}`;
+}
 interface ActiveCompaction {
   lease: IdleCompactionLease; controller: AbortController; selected: SessionProfile;
   generation: string | undefined; contextRevision: string;
@@ -53,7 +59,7 @@ export async function createConversationSession(options: SessionOptions): Promis
     let assertCompactionActive = () => options.assertActive();
     const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager: settings, eventBus: bus,
       noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-      systemPrompt: conversationSystemPrompt(options.systemPrompt),
+      systemPrompt: conversationSystemPrompt(options.systemPrompt, options.systemPromptPrefix),
       extensionFactories: [...queryPolicy.factories(), { name: '@cloudhelm/pi-ask-user', factory: askUser }, {
         name: '@cloudhelm/lifecycle', factory: (pi) => {
           pi.on('tool_execution_start', (event) => {
@@ -200,7 +206,7 @@ class PiConversationSession implements ConversationSession {
           throw new Error('CloudHelm system authorization projection unavailable');
         }
         // Pi stores custom prompts in the preamble section; changing content would duplicate the prompt.
-        const current = conversationSystemPrompt(options.currentSystemPrompt());
+        const current = conversationSystemPrompt(options.currentSystemPrompt(), options.systemPromptPrefix);
         if (!current.trim()) throw new Error('CloudHelm system authorization projection is empty');
         requestContext = { ...context, messages: context.messages.map((message) => message.role === 'system'
           && message.content === '' && typeof message.sections?.preamble === 'string'
@@ -209,6 +215,8 @@ class PiConversationSession implements ConversationSession {
       const profile = this.active;
       const selected = this.selected;
       const generation = this.generation();
+      // Local debug replay: capture the final wire payload exactly as dispatched.
+      options.event({ type: 'model-payload', value: captureRequestPayload(purpose, streamOptions?.transport, requestContext.messages) });
       let attempted: ModelRequestAttempt | undefined;
       const meter = meterModelRequest({ api: model.api, purpose, transport: streamOptions?.transport,
         signal: preparation ? AbortSignal.any([preparation.controller.signal, ...(streamOptions?.signal ? [streamOptions.signal] : [])]) : streamOptions?.signal,
@@ -268,8 +276,10 @@ class PiConversationSession implements ConversationSession {
           if (attempt) options.event({ type: 'response', attempt, status: message.stopReason,
             error: message.stopReason === 'error' || message.stopReason === 'aborted' ? message.errorMessage : undefined });
         }
-        this.project();
-        if (event.message.role === 'assistant') { this.reasoningStream.clear(); this.textStream.clear(); }
+        if (event.message.role === 'assistant') {
+          this.project({ message: event.message, streamId: this.textStream.flush() });
+          this.reasoningStream.clear(); this.textStream.clear();
+        } else this.project();
       }
       if (event.type === 'agent_end' && !this.failure) await this.prepareModel();
       if (event.type === 'turn_end') { options.event({ type: 'turn-end' }); this.publishUsage(); }
@@ -342,8 +352,8 @@ class PiConversationSession implements ConversationSession {
   }
   private generation(): string { return JSON.stringify([this.controlRevision, this.options.requestGeneration?.()]); }
   contextSnapshot(systemPrompt?: string) {
-    return sessionContextSnapshot(this.session, this.selected, conversationSystemPrompt(this.options.systemPrompt),
-      conversationSystemPrompt(systemPrompt ?? this.options.currentSystemPrompt?.() ?? this.options.systemPrompt), !this.switched,
+    return sessionContextSnapshot(this.session, this.selected, conversationSystemPrompt(this.options.systemPrompt, this.options.systemPromptPrefix),
+      conversationSystemPrompt(systemPrompt ?? this.options.currentSystemPrompt?.() ?? this.options.systemPrompt, this.options.systemPromptPrefix), !this.switched,
       this.previousFrameTokens, this.generation(), this.options.inputHistoryAllowed);
   }
   contextTokens(): number { return this.contextSnapshot().budget.usedTokens; }
@@ -470,15 +480,16 @@ class PiConversationSession implements ConversationSession {
     } finally { void this.cleanupDirectory(); }
   }
 
-  project(): void {
+  project(ending?: { message: object; streamId?: string }): void {
     for (const entry of this.session.sessionManager.getBranch()) {
       if (this.projected.has(entry.id)) continue;
       if (entry.type === 'custom_message' && entry.customType === queuedInputType) {
         this.projected.add(entry.id);
-        const details = entry.details as { document?: MessageDocument };
+        const details = entry.details as { document?: MessageDocument; kind?: unknown };
         const text = typeof entry.content === 'string' ? entry.content : entry.content.filter((part) => part.type === 'text').map((part) => part.text).join('');
         this.options.event({ type: 'text', value: { entryId: entry.id, role: 'user', source: 'input', text,
-          document: details?.document, createdAt: Date.parse(entry.timestamp) } });
+          document: details?.document, inputMode: details?.kind === 'steer' || details?.kind === 'followUp' ? details.kind : undefined,
+          createdAt: Date.parse(entry.timestamp) } });
         continue;
       }
       if (entry.type !== 'message') continue;
@@ -499,9 +510,11 @@ class PiConversationSession implements ConversationSession {
       }
       const document = this.documents.get(entry.id);
       const text = typeof message.content === 'string' ? message.content
-        : message.content.filter((part) => part.type === 'text').map((part) => part.text).join('').trim();
+        : message.content.filter((part) => part.type === 'text').map((part) => part.text).join('');
       const reasoning = message.role === 'assistant' ? reasoningView(message) : undefined;
-      if (text || reasoning) this.options.event({ type: 'text', value: { entryId: entry.id, reasoning, document,
+      const responseStatus = message.role === 'assistant' && ['aborted', 'error', 'length'].includes(message.stopReason) ? 'interrupted' : undefined;
+      if (text.trim() || reasoning) this.options.event({ type: 'text', value: { entryId: entry.id, reasoning, document,
+        streamId: ending?.message === message ? ending?.streamId : undefined, responseStatus,
         role: message.role === 'assistant' ? 'agent' : 'user', source: message.role === 'assistant' ? 'assistant' : 'input', text: document ? document.parts.map((part) => part.type === 'text' ? part.text : part.reference.kind === 'terminal' ? '[Terminal]' : '[粘贴文本]').join('') : text, createdAt: message.timestamp,
         model: message.role === 'assistant' ? { provider: message.provider, modelId: message.model } : undefined } });
     }

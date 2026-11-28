@@ -26,6 +26,7 @@ export async function checkBudgetSwitching(page, screenshot) {
     for (const index of [0, 1, 2, 0, 2, 1, 0]) {
       await page.getByRole('button', { name: new RegExp(`统计切换回归${index}`, 'u') }).click();
       await panel.getByText(`消息budget-switch-${index}`, { exact: true }).waitFor();
+      await panel.getByText('运行详情', { exact: true }).click();
       const lines = await panel.getByText(/^本轮请求 /u).allTextContents();
       await screenshot('budget-conversation-switch.png');
       assert.deepEqual(lines, [`本轮请求 ${[8, 1, 3][index]}/100 · 累计 ${index === 0 ? 14 : [8, 1, 3][index]}`],
@@ -45,6 +46,7 @@ export async function checkBudgetSwitching(page, screenshot) {
     assert.equal(await panel.getByText(/^本轮请求 /u).count(), 0);
     assert.equal(await page.getByRole('textbox', { name: '给 AI 的消息' }).textContent(), '');
     await page.getByRole('button', { name: /统计切换回归0/u }).click();
+    await panel.getByText('运行详情', { exact: true }).click();
     await panel.getByText('本轮请求 9/100 · 累计 15', { exact: true }).waitFor();
     assert.equal(await panel.getByText(/^本轮请求 /u).count(), 1);
     assert.equal(await page.getByRole('textbox', { name: '给 AI 的消息' }).textContent(), '当前对话草稿');

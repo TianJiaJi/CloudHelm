@@ -31,16 +31,20 @@ function validateEntry(entry: Record<string, unknown>, ids: Set<string>): void {
     || !ids.has(entry.firstKeptEntryId))) throw new Error('压缩记录损坏');
 }
 
+/** The task storage directory also holds the worker's fixed-name action journal
+ * (actions.jsonl); it is a sibling artifact, never a native session file. */
+const isSessionFile = (name: string): boolean => name.endsWith('.jsonl') && name !== 'actions.jsonl';
+
 /** Pi's parser tolerates broken lines; CloudHelm requires an intact, bound transcript. */
 export function openSessionStorage(cwd: string, storage?: SessionStorage): SessionManager {
   if (!storage) return SessionManager.inMemory(cwd);
   if (!isAbsolute(storage.directory) || !/^[a-zA-Z0-9-]+$/u.test(storage.id)) throw new Error('Invalid session binding');
   if (!storage.restore) {
     mkdirSync(storage.directory, { recursive: true, mode: 0o700 });
-    if (readdirSync(storage.directory).some((name) => name.endsWith('.jsonl'))) throw new Error('Session already exists');
+    if (readdirSync(storage.directory).some(isSessionFile)) throw new Error('Session already exists');
     return SessionManager.create(cwd, storage.directory, { id: storage.id });
   }
-  const files = readdirSync(storage.directory).filter((name) => name.endsWith('.jsonl'));
+  const files = readdirSync(storage.directory).filter(isSessionFile);
   if (files.length !== 1) throw new Error('原生会话文件缺失或绑定不唯一，无法继续此对话');
   const file = join(storage.directory, files[0]!);
   const lines = readFileSync(file, 'utf8').trimEnd().split('\n');

@@ -27,7 +27,7 @@ it.each([['ss -ltnp', 0], ['df -h && free -m', 0], ['ss -ltnp | grep -F nginx', 
   const f = await securityWorker(host);
   let requests = 0;
   const model = await openAiFixture(async () => ++requests === 1
-    ? { calls: [{ id: 'query', name: 'run_remote', arguments: { hostId: host.id, command } }] }
+    ? { calls: [{ id: 'query', name: 'shell', arguments: { action: 'exec',  hostId: host.id, command } }] }
     : { text: '仅总结观察结果。' });
   try {
     const task = f.task('检查系统运行状态');

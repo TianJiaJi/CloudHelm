@@ -18,6 +18,7 @@ import { cdProbeCommand, isValidRemotePath } from './logical-context.js';
 import { TaskRunner } from './task-runner.js';
 import { assertCommittedRiskAcceptance } from './risk-acceptance.js';
 import { OperationInputBridge } from './operation-input-bridge.js';
+import { PublishPackageCredentials } from './publish-package-credentials.js';
 import { testModelConnection } from '@cloudhelm/adapters';
 import { FileOperationExecutor } from './file-operation-executor.js';
 import { ManualSessionAuthorization } from './manual-session-authorization.js';
@@ -26,6 +27,8 @@ import { testHostConnection } from './host-connection-test.js';
 import { InputCommitClient } from './input-commit-client.js';
 import { OperationCommitClient } from './operation-commit-client.js';
 import { RequestBudgetClient } from './request-budget-client.js';
+import { createRemoteFileIo } from './remote-file-io.js';
+import { unreviewedMode } from './unreviewed-mode.js';
 
 export class WorkerServer {
   private readonly budget: RequestBudgetClient;
@@ -76,18 +79,28 @@ export class WorkerServer {
     });
     this.preparations = new MessagePreparations(this.budget, (event) => this.post({ event }));
     this.terminal = new TerminalManager({
-      command: (terminalId, generation, event) => this.post({ event: { type: 'terminal-command', terminalId, generation, ...event } }),
+      command: (terminalId, generation, event) => this.post({ event: { type: 'terminal-command', terminalId, generation,
+        taskId: this.terminal.taskOf(terminalId) ?? undefined, hostId: this.terminal.hostOf(terminalId) ?? undefined, ...event } }),
       cwd: (terminalId, directory) => this.post({ event: { type: 'terminal-cwd', terminalId, directory, updatedAt: Date.now() } }),
-      data: (terminalId, data, operationId) => this.post({ event: { type: 'terminal-data', terminalId, data, operationId } }),
+      data: (terminalId, data, operationId, mode) => this.post({ event: { type: 'terminal-data', terminalId, data, operationId, ...(mode ? { mode } : {}) } }),
+      promptIdentity: (hostId) => {
+        const host = this.hosts.get(hostId);
+        return host ? { user: host.username, host: host.address } : undefined;
+      },
       completed: (result) => {
         const hostId = result.logRef ? this.terminal.hostOf(result.logRef) : undefined;
         if (hostId) this.executor?.observe(hostId, result);
         for (const runner of this.tasks.values()) runner.recordRemoteResult(result);
       },
       state: (terminalId, state) => {
-        if (state !== 'agent') { this.interactions?.cancelForTerminal(terminalId); this.commands?.clearTerminal(terminalId); }
+        const taskId = this.terminal.taskOf(terminalId);
+        if (state !== 'agent') {
+          this.interactions?.cancelForTerminal(terminalId);
+          this.commands?.clearTerminal(terminalId);
+          if (taskId) this.tasks.get(taskId)?.invalidateElevation();
+        }
         this.post({ event: { type: 'terminal-state', terminalId,
-          hostId: this.terminal.hostOf(terminalId) ?? '', taskId: this.terminal.taskOf(terminalId), state } });
+          hostId: this.terminal.hostOf(terminalId) ?? '', taskId, state } });
       }
     });
     this.interactions = new InteractionCoordinator(this.terminal, {
@@ -98,11 +111,18 @@ export class WorkerServer {
       } } }),
       closed: (id) => this.post({ event: { type: 'input-close', id } })
     });
+    const publishPilotKey = process.env.CLOUDHELM_TEST_PUBLISH_SU_HOST_KEY;
+    const publishPilot = publishPilotKey && /^SHA256:[A-Za-z0-9+/]{43}=?$/u.test(publishPilotKey)
+      ? { fingerprint: publishPilotKey, credentials: new PublishPackageCredentials() } : undefined;
     this.commands = new OperationInputBridge(this.terminal, this.ssh, this.interactions,
       (taskId, hostId) => this.post({ event: { type: 'task-message', taskId, role: 'system',
         text: `已审核的安装操作在主机 ${hostId} 上需要普通继续确认，APT 报告 0 项删除，已自动回答 y。`, createdAt: Date.now() } }),
-      (taskId, hostId, operationId) => this.post({ diagnostic: { event: 'authentication.reused', taskId, hostId, operationId } }));
-    this.privileged = new PrivilegedRuntime({ terminal: this.terminal, ssh: this.ssh,
+      (taskId, hostId, operationId) => {
+        this.post({ diagnostic: { event: 'authentication.reused', taskId, hostId, operationId } });
+        this.tasks.get(taskId)?.recordCredentialAutofill(hostId, operationId);
+      },
+      publishPilot?.credentials);
+    this.privileged = new PrivilegedRuntime({ terminal: this.terminal, ssh: this.ssh, publishCredentialPilot: publishPilot,
       ordinary: new FileOperationExecutor(this.terminal, this.ssh, this.commands),
       jump: (host) => host.jumpHostId ? this.hosts.get(host.jumpHostId) : undefined,
       input: (request, signal) => this.requestPrivateInput(request, signal) });
@@ -112,7 +132,7 @@ export class WorkerServer {
         // Exit-0 evidence backfills tool readiness; dispatched mutations invalidate per fact type.
         this.environment.absorbCommandFacts(scope.hostId, scope.loginAs ?? scope.runAs, commandEnvironmentFacts(analysis,
           result, options, scope.loginAs ?? scope.runAs, Date.now()));
-      }));
+      }), { allowUnresolvedWrites: unreviewedMode });
   }
 
   private post(message: RuntimeMessage): void {
@@ -262,6 +282,7 @@ export class WorkerServer {
             },
             clearCredentials: () => this.commands.clearTask(call.task.id),
             diagnostic: (diagnostic) => this.send({ diagnostic: safeDiagnostic(diagnostic) }),
+            replay: (record) => this.post({ replay: record }),
             event: (event) => this.post({ event } as RuntimeMessage),
             requestApproval: (view) => this.requestApproval(view),
             cancelApproval: (id) => this.cancelApproval(id),
@@ -289,7 +310,8 @@ export class WorkerServer {
               const canonical = probe.output.trim();
               return probe.exitCode === 0 && !canonical.includes('\n') && isValidRemotePath(canonical) ? { canonical } : { failed: true as const };
             } catch { return { failed: true as const }; }
-          });
+          }, (hostId, command) => this.ssh.execFixed(hostId, command),
+          createRemoteFileIo({ taskId: call.task.id, hosts: call.hosts, ssh: this.ssh, privileged: this.privileged }));
         this.tasks.set(call.task.id, runner);
         const start = runner.start(call.restored, call.thinkingLevel, call.document, call.initialMessage, call.intent);
         if (call.restored) {

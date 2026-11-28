@@ -61,6 +61,10 @@ it('streams assistant body text progressively and finishes with the projected tr
   const session = await createConversationSession(options); cleanup.push(() => session.dispose());
   await session.prompt('开始检查');
   await vi.waitFor(() => expect(events.some((event) => event.type === 'text-progress' && event.value?.text === '检查完成。')).toBe(true), { timeout: 15_000 });
-  expect(events.filter((event) => event.type === 'text' && event.value.role === 'agent').at(-1)).toMatchObject({ value: { text: '检查完成。' } });
+  const live = events.find((event) => event.type === 'text-progress' && event.value?.text === '检查完成。');
+  const answer = events.find((event) => event.type === 'text' && event.value.role === 'agent');
+  expect(live?.type === 'text-progress' && live.value?.id).toEqual(expect.any(String));
+  expect(answer).toMatchObject({ value: { text: '检查完成。', streamId: live?.type === 'text-progress' && live.value?.id } });
+  expect(events.indexOf(live!)).toBeLessThan(events.indexOf(answer!));
   expect(events.filter((event) => event.type === 'text-progress').at(-1)).toEqual({ type: 'text-progress', value: null });
 });

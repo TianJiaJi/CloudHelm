@@ -103,6 +103,7 @@ export interface TerminalLease {
 
 export interface CommandExecutionOptions {
   sudoAuthorization?: boolean;
+  publishRecipe?: import('./publish-plan.js').PublishRecipe;
   executionChannel?: 'native-exec' | 'native-pty' | 'native-background';
   claimStart?: (target: NativeStartTarget) => boolean;
 }
@@ -129,6 +130,7 @@ export interface RawTerminal {
   write(data: string): void;
   resize(cols: number, rows: number): void;
   close(): void;
-  onData(listener: (data: string) => void): void;
+  /** 'pipe' marks non-PTY stdout/stderr. The payload must remain unmodified for capture. */
+  onData(listener: (data: string, mode?: 'pipe') => void): void;
   onClose(listener: () => void): void;
 }

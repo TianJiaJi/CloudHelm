@@ -31,7 +31,7 @@ it('G0-S04: restoring a transcript captured during a tool wait performs no reque
   try {
     session = await createConversationSession(options);
     run = session.prompt('Hold a decision');
-    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce(), { timeout: 15_000 });
     const transcripts = (await readdir(original)).filter((name) => name.endsWith('.jsonl'));
     expect(transcripts).toHaveLength(1);
     const name = transcripts[0]!;

@@ -87,6 +87,8 @@ export type ProposedOperation = OperationDelegation & OperationAdjudications &
         processSequence: number; connectionId: string };
       /** Operation-level root request, normalized before review; never an approval. */
       privilege?: 'root';
+      /** Backend-only checked recipe for a structured create-only publication. */
+      publishRecipe?: import('./publish-plan.js').PublishRecipe;
       /** Backend-created preflights. Model tools cannot set them. `identity` is the
        * identity-discovery probe; `recovery` collects read-only service evidence after
        * an unknown result, bound to that operation by `recoveryTarget`. */

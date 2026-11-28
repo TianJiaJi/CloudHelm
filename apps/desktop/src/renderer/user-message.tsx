@@ -104,7 +104,7 @@ export function UserMessage({ message, canEdit, report }: {
 
   return <article className={`${ui.message} ${ui.userMessage} ${styles.message}`} aria-label="用户消息"
     onContextMenu={(event) => openContextMenu(event, messageMenu(), '消息操作')}>
-    <div className={styles.header}><strong>你</strong>
+    <div className={styles.header}><strong>{message.inputMode === 'steer' ? '你 · 补充' : '你'}</strong>
       <div className={styles.actions}>
         <time dateTime={sentAt.toISOString()} title={`发送时间：${timestamp}`} aria-label={`发送时间：${timestamp}`}>
           {sentAt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}

@@ -127,7 +127,7 @@ export function createSetDefaultCwdTool(deps: SetDefaultCwdDependencies) {
   const parameters = Type.Object({ hostId: Type.String(), path: Type.String({ minLength: 1, maxLength: 4096 }) }, { additionalProperties: false });
   const tool: BusinessTool<Static<typeof parameters>> = {
     name: 'set_default_cwd', label: 'Set the verified default working directory for one host',
-    description: 'Set the default working directory for one host. The backend probes the absolute path over the current authorized connection; only a proven enterable directory becomes the default, and a failed probe changes nothing. Later remote operations without an explicit cwd run there; run_remote cwd overrides single commands and cd in commands never changes this default. Use after an unverified rebuild report, or to switch a sustained working area. Not a permission, root access, or a session change.',
+    description: 'Set the default working directory for one host. The backend probes the absolute path over the current authorized connection; only a proven enterable directory becomes the default, and a failed probe changes nothing. Later remote operations without an explicit cwd run there; shell exec cwd overrides single commands and cd in commands never changes this default. Use after an unverified rebuild report, or to switch a sustained working area. Not a permission, root access, or a session change.',
     parameters, replay: 'never',
     available: () => !!deps.verify,
     execute: async (_id, params, signal) => {
