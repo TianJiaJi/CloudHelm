@@ -51,7 +51,7 @@ export function InputCard({ input, host, report, later }: { input: InputRequestV
   const expired = useExpired(input.expiresAt);
   const sensitive = input.kind === 'secret' || input.kind === 'otp';
   function submit(value: string): void {
-    if (expired || busy) return;
+    if (expired || busy || !value) return;
     setBusy(true); setAnswer('');
     void capture(() => window.cloudhelm.answerInput(input.id, value), report).finally(() => setBusy(false));
   }

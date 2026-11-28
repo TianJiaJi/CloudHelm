@@ -17,4 +17,18 @@ describe('input request lifecycle', () => {
     expect(await result).toBe('expired');
     expect(writes).toEqual([]);
   });
+
+  it('rejects an empty secret answer without consuming the challenge, then accepts a real one', async () => {
+    let request!: InputRequest;
+    const writes: string[] = [];
+    const coordinator = new InteractionCoordinator({ currentGeneration: () => 1, isAgentOwner: () => true },
+      { opened: (value) => { request = value; }, closed() {} });
+    const details = { operationId: 'op', taskId: 'task', hostId: 'host', terminalId: 'pty', terminalGeneration: 1,
+      connectionGeneration: 1, kind: 'secret' as const, recipient: 'sudo', reason: 'Install package', prompt: 'Password' };
+    const result = coordinator.request(details, { isWaiting: () => true, deliver: async (_request, value) => { writes.push(value); return true; } });
+    expect(await coordinator.answer(request.id, '')).toBe(false);
+    expect(await coordinator.answer(request.id, 'real-secret')).toBe(true);
+    expect(writes).toEqual(['real-secret']);
+    expect(await result).toBe('submitted');
+  });
 });

@@ -103,10 +103,11 @@ export class OperationInputBridge implements OperationExecutor {
         }
       };
       const goal = operation.scope.goal.replace(/[\u0000-\u001f\u007f]/gu, ' ').slice(0, 160);
+      const command = operation.command.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 160);
       const details: Omit<InputRequest, 'id' | 'expiresAt'> = {
         taskId, operationId: operation.id, hostId, terminalId, terminalGeneration, connectionGeneration,
         kind: 'secret', recipient: 'sudo', prompt: attempts > 1 ? `sudo 再次请求认证（${attempts}/${maxAttempts}）` : 'sudo 身份验证',
-        reason: `为了完成“${goal}”，本次已审核的 sudo 命令需要密码。通常使用登录账户密码，特殊sudo/PAM策略可能不同；再次询问不自动等于密码错误。密码仅交给 sudo 的独立认证进程，不进入命令输入、AI 上下文或日志。成功后可在本任务运行期间内存复用最多 5 分钟；暂停、断线、认证失败或任务结束即清除。`
+        reason: `为了完成“${goal}”，本次已审核的 sudo 命令需要密码，命令：${command || '（见审核卡片）'}。通常使用登录账户密码，特殊sudo/PAM策略可能不同；再次询问不自动等于密码错误。密码仅交给 sudo 的独立认证进程，不进入命令输入、AI 上下文或日志。成功后可在本任务运行期间内存复用最多 5 分钟；暂停、断线、认证失败或任务结束即清除。`
       };
       void this.interactions.request(details, sink).then((status) => {
         if (status !== 'submitted' && active) cancel(status === 'expired' ? current() ? 'timeout' : 'transport-unavailable' : 'cancelled');
@@ -222,9 +223,10 @@ export class OperationInputBridge implements OperationExecutor {
           if (consent !== 'submitted' || !stillWaiting()) { cancel(); return; }
         }
         const goal = operation.scope.goal.replace(/[\u0000-\u001f\u007f]/gu, ' ').slice(0, 160);
+        const command = business.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 160);
         const status = await this.interactions.request({ ...base, kind: 'secret',
           prompt: attempts > 1 ? `su 再次请求认证（${attempts}/${maxAttempts}）` : 'su 身份验证',
-          reason: `为了完成“${goal}”，本次已审核的 su 命令需要 root 密码。密码仅通过私有认证窗口发送，不进入命令输入、AI 上下文或日志；${allowReuse ? '短期只在当前工作包内复用，不自动重试。' : '不缓存此次输入。'}` },
+          reason: `为了完成“${goal}”，本次已审核的 su 命令需要 root 密码，命令：${command || '（见审核卡片）'}。密码仅通过私有认证窗口发送，不进入命令输入、AI 上下文或日志；${allowReuse ? '短期只在当前工作包内复用，不自动重试。' : '不缓存此次输入。'}` },
         { isWaiting, deliver: async (request, answer) => {
           if (!isWaiting(request)) return false;
           const sent = send(answer);
