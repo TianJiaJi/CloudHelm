@@ -174,9 +174,12 @@ export class PrivilegedRuntime implements OperationExecutor {
       const probeId = randomUUID();
       const sourceGeneration = this.deps.ssh.connectionGeneration(host.id);
       const choice = await this.deps.input({ taskId, hostId: host.id, operationId: probeId, kind: 'confirmation',
-        title: '确认提权方式（默认 sudo）', choices: method === 'ssh' ? ['SSH 登录 root'] : method === 'su' ? ['通过 su 切换 root'] : ['使用 sudo（推荐）', 'SSH 登录 root', '通过 su 切换 root'],
+        title: method === 'ssh' ? '确认 root SSH 通道' : method === 'su' ? '确认通过 su 切换 root' : '确认提权方式（默认 sudo）',
+        choices: method === 'ssh' ? ['SSH 登录 root'] : method === 'su' ? ['通过 su 切换 root'] : ['使用 sudo（推荐）', 'SSH 登录 root', '通过 su 切换 root'],
         explanation: method === 'su'
           ? `主机：${host.label}（${host.address}:${host.port}）\n原因：${reason}\n目录：${cwd}\n待执行操作：${command}\n通过 su 逐条提权：不创建通用 root Shell；每条操作独立审核、独立认证，root 密码仅进入该次操作的受控标记窗口。直接 su 通常需要 root 密码，不是登录用户的 sudo 密码。不知道 root 密码请取消。`
+          : method === 'ssh'
+          ? `主机：${host.label}（${host.address}:${host.port}）\n原因：${reason}\n目录：${cwd}\n待执行操作：${command}\n本次 root 通道仅支持 root SSH 登录：该工具的远端读取走 SFTP，sudo/su 无法提升 SFTP。root SSH 须服务器允许；凭据只在私有认证窗口输入，不创建通用 root Shell，不执行上述操作或探测权限。不知道 root 密码请取消。所有后续操作仍逐条审核。`
           : `主机：${host.label}（${host.address}:${host.port}）\n原因：${reason}\n目录：${cwd}\n待执行操作：${command}\n默认 sudo 逐条提权，不创建通用 root Shell，不执行上述操作或探测权限。root SSH须服务器允许；直接su通常需要root密码，不是登录用户的sudo密码。不知道root密码请选择sudo或取消。所有后续操作仍逐条审核。` }, controller.signal);
       controller.signal.throwIfAborted();
       if (!['使用 sudo（推荐）', 'SSH 登录 root', '通过 su 切换 root'].includes(choice ?? '')) throw new PrivilegeError({ method, stage: 'preparation', code: 'cancelled', source: 'transport', businessCommand: 'not-started', recovery: 'user-action' });
