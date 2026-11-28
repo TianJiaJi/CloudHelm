@@ -1,4 +1,4 @@
-/* global window */
+/* global window, document */
 import assert from 'node:assert/strict';
 
 export async function checkClarification(page, screenshot) {
@@ -27,12 +27,24 @@ export async function checkClarification(page, screenshot) {
       window.fixture.inject({ type: 'snapshot', value: snapshot });
     };
   });
+  await page.setViewportSize({ width: 980, height: 640 });
   const card = page.getByRole('region', { name: '需求澄清' });
   await card.waitFor();
   assert.equal(await composer.isDisabled(), true);
   assert.equal(await card.getByRole('button', { name: '提交并继续' }).isDisabled(), true);
   assert.equal(await card.getByRole('radio', { name: /测试环境/ }).isChecked(), false, 'A recommendation is not a submitted answer');
+  assert.equal(await card.getByRole('radio').count(), 3, 'Two choices always include a third custom-answer option');
+  assert.equal(await card.getByRole('textbox').isDisabled(), true);
+  for (const name of ['停止本轮', '提交并继续']) {
+    assert.equal(await card.getByRole('button', { name }).evaluate((button) => {
+      const bounds = button.getBoundingClientRect();
+      return bounds.width > 0 && bounds.height > 0 && button.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+    }), true, 'Footer buttons must not be clipped in a small window');
+  }
+  await card.getByRole('radio', { name: /测试环境/ }).check();
+  assert.equal(await card.getByRole('button', { name: '提交并继续' }).isDisabled(), false);
   await card.getByRole('radio', { name: '自定义回答' }).check();
+  assert.equal(await card.getByRole('button', { name: '提交并继续' }).isDisabled(), true, 'An empty custom answer cannot be submitted');
   await card.getByRole('textbox').fill('先部署到预发布环境');
   await screenshot('clarification-dark.png');
   // Remount the conversation to verify drafts are retained while switching tabs/conversations.
@@ -67,4 +79,5 @@ export async function checkClarification(page, screenshot) {
   await page.getByRole('status').filter({ hasText: '澄清已失效' }).waitFor();
   assert.equal(await card.getByRole('button', { name: '提交并继续' }).count(), 0);
   await page.emulateMedia({ colorScheme: 'dark' });
+  await page.setViewportSize({ width: 1440, height: 900 });
 }

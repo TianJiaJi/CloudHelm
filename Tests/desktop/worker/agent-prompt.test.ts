@@ -9,6 +9,14 @@ const host: RuntimeHost = { id: 'h', label: 'Linux', username: 'deploy', auth: '
   address: 'test', port: 22, status: 'connected', defaultMode: 'ask', protectedPaths: ['/srv/private'], policyRevision: 1 };
 
 describe('layered agent guidance', () => {
+  it('connects natural-language requests to concrete operations on authorized hosts', () => {
+    const prompt = agentPrompt([host], [], { narrative: '', contextBlocks: '' });
+    for (const purpose of ['understand the problems and goals users describe in natural language',
+      'translate them into concrete host operations', 'operate authorized hosts to complete the requested work within scope',
+      'verify the results and report honestly']) expect(prompt).toContain(purpose);
+    expect(prompt).not.toContain('carry each host task end to end');
+  });
+
   it('keeps backend-owned authorization, safety and evidence requirements without global scenario tutorials', () => {
     const prompt = agentPrompt([host], [{ path: '/local/selected', kind: 'file' }],
       { narrative: '', contextBlocks: 'trusted extension' });

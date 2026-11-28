@@ -51,8 +51,9 @@ function Turn({ turn, conversation, report, activity, approvalOperations, liveTe
   turn: ConversationTurn; conversation: TaskView; report(error: string): void; activity?: string;
   approvalOperations: ReadonlySet<string>; liveText?: TextProgress; reasoning?: ReasoningProgress;
 }): React.JSX.Element {
-  const [expanded, setExpanded] = useState(false);
-  const { answer, process, attention, responseId, streaming, interrupted, text } = presentTurn(turn, approvalOperations, liveText);
+  const [expanded, setExpanded] = useState<boolean>();
+  const { answer, process, following, processNeedsAttention, responseId, streaming, interrupted, text } = presentTurn(turn, approvalOperations, liveText);
+  const processExpanded = expanded ?? processNeedsAttention;
   const plan = turn.latest && conversation.plan?.length ? conversation.plan : undefined;
   const responseReasoning = reasoning?.reasoning ?? answer?.value.reasoning;
   const hasProcess = process.length > 0 || !!responseReasoning?.text.trim() || !!plan;
@@ -63,14 +64,15 @@ function Turn({ turn, conversation, report, activity, approvalOperations, liveTe
   return <section className={styles.turn} data-turn={turn.key}>
     {turn.input && <Entry entry={turn.input} conversation={conversation} report={report} />}
     {turn.supplements.map((entry) => <Entry key={entry.key} entry={entry} conversation={conversation} report={report} />)}
-    {(text || hasProcess || activity || attention.length > 0) && <div className={styles.turnContent}>
+    {(text || hasProcess || activity || following.length > 0) && <div className={styles.turnContent}>
       <AssistantIdentity />
-      {hasProcess ? <details className={styles.turnProcess} open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      {hasProcess ? <details className={styles.turnProcess} open={processExpanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
         <summary><Icon name="chevron" size={13} /><span>{activity ?? finishedLabel}</span>
           {turn.operationCount > 0 && <small>{turn.operationCount} 次操作</small>}
           {turn.riskCount > 0 && <small>含风险接管记录</small>}
+          {processNeedsAttention && <small>含待关注记录</small>}
         </summary>
-        {expanded && <div className={styles.turnProcessBody}>
+        {processExpanded && <div className={styles.turnProcessBody}>
           {plan && <AgentPlan steps={plan} operations={turn.entries.flatMap((entry) => entry.kind === 'operation' ? [entry.value] : [])} />}
           {process.map((entry) => <Entry key={entry.key} entry={entry} conversation={conversation} report={report} />)}
           {!!responseReasoning?.text.trim() && <ReasoningContent value={responseReasoning} startedAt={reasoning?.createdAt} />}
@@ -79,7 +81,7 @@ function Turn({ turn, conversation, report, activity, approvalOperations, liveTe
       </details> : activity ? <div className={styles.liveStatus} role="status"><span className={styles.activityPulse} aria-hidden="true" />{activity}</div> : null}
       {receipt && <p className={styles.interactionReceipt} role="status">{receipt}</p>}
       {!!text && <AssistantReply key={responseId} text={text} streaming={streaming} interrupted={interrupted} report={report} />}
-      {attention.length > 0 && <div className={styles.attention}>{attention.map((entry) => <Entry key={entry.key} entry={entry} conversation={conversation} report={report} />)}</div>}
+      {following.length > 0 && <div className={styles.attention}>{following.map((entry) => <Entry key={entry.key} entry={entry} conversation={conversation} report={report} />)}</div>}
     </div>}
   </section>;
 }

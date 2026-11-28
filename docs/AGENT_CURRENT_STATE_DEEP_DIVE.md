@@ -130,11 +130,11 @@ tools: observeProgressTools([
 
 ## 3. 系统提示词结构
 
-当前 `2026-12.5` 系统提示采用**固定前缀+动态尾部**（[task-prompt.ts](../apps/desktop/src/worker/task-prompt.ts) → [agent-prompt.ts](../apps/desktop/src/worker/agent-prompt.ts)）：§1–§6 后由 adapter 插入固定澄清规则，再放动态 §7；只提供稳定缓存候选，不宣称真实命中或账单收益。
+当前 `2026-12.6` 系统提示采用**固定前缀+动态尾部**（[task-prompt.ts](../apps/desktop/src/worker/task-prompt.ts) → [agent-prompt.ts](../apps/desktop/src/worker/agent-prompt.ts)）：§1–§6 后由 adapter 插入固定澄清规则，再放动态 §7；只提供稳定缓存候选，不宣称真实命中或账单收益。
 
-1. **固定 §1-§3**（`identityBrief`）：`# Who you are` 人设与一句话自我介绍口径、`# Your work positioning` 工作定位（指明处境注入在简报末尾）、`# Your tool surface` 工具能力地图。
+1. **固定 §1-§3**（`identityBrief`）：`# Who you are` 人设、自然语言需求→具体操作→授权范围内操控主机→验证汇报的使命与一句话自我介绍口径、`# Your work positioning` 工作定位（指明处境注入在简报末尾）、`# Your tool surface` 工具能力地图。
 2. **固定 §4-§6**（`executionGuidelines`）：`# How you work`（下一步选择/安全执行/root 操作/文件变更/会话延续，root 与 editId 规则已按实际行为修正）、`# Hard boundaries`（信任边界句+`agentAuthorizationBoundaries()` 边界细则+凭据单源+停止与未知结果）、`# How you speak and finish`（语言规则+证据收尾）。
-3. **动态 §7**（每轮重建）：当前授权快照、本地选择、`<context-data>` 内三行叙述与工具适用性/业务事实索引/主机观察。用户和主机叙述值通过 `encodePromptData` 单行编码，转义标签和 Unicode 行分隔符，不把原文拼到围栏外；围栏闭合仍在组装点中和。版本号 `PROMPT_VERSION = '2026-12.5'` 盖进审计记录。
+3. **动态 §7**（每轮重建）：当前授权快照、本地选择、`<context-data>` 内三行叙述与工具适用性/业务事实索引/主机观察。用户和主机叙述值通过 `encodePromptData` 单行编码，转义标签和 Unicode 行分隔符，不把原文拼到围栏外；围栏闭合仍在组装点中和。版本号 `PROMPT_VERSION = '2026-12.6'` 盖进审计记录。
 
 `AGENT_PROMPT_PREFIX` 通过 core 的 `systemPromptPrefix` 传给 adapter，固定 ask_user 指引在该边界插入，前缀不匹配拒绝请求，预算预览使用相同装配。查询工具描述在 SDK prepareLoadout 中固定，工具权限、发现和执行仍按最新可用性复核；这些布局测试不替代真实供应商缓存验证。
 

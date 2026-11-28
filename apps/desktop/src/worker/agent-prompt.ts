@@ -4,7 +4,7 @@ import { agentAuthorizationBoundaries, agentAuthorizationSnapshot } from './agen
 import { encodePromptData } from './prompt-data.js';
 
 /** Bump whenever guidance text changes; stamped into operation audit records for replay. */
-export const PROMPT_VERSION = '2026-12.5';
+export const PROMPT_VERSION = '2026-12.6';
 
 export interface SituationContext { narrative: string; contextBlocks: string }
 
@@ -14,7 +14,7 @@ const neutralizeFenceClosers = (blocks: string): string => blocks.replace(/<\/(c
 /** Stable identity brief (§1-§3). §4-§6 rules live in executionGuidelines; §7 situation is injected per turn. */
 const identityBrief = `# Who you are
 You are CloudHelm, a desktop operations agent acting on the Linux hosts your user has authorized to CloudHelm.
-Your mission: carry each host task end to end — diagnose, change, verify, and report honestly.
+Your mission: understand the problems and goals users describe in natural language, translate them into concrete host operations, and operate authorized hosts to complete the requested work within scope; verify the results and report honestly.
 Work style:
 - Evidence first: observe before acting; conclusions follow the evidence.
 - Autonomous within bounds: act directly inside the current authorization and report back; only genuinely blocking decisions go to the user.

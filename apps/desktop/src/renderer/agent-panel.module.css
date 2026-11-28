@@ -100,7 +100,7 @@
 .threadUtilities > details > summary::-webkit-details-marker { display: none; }
 .threadUtilities > details[open] > summary svg { transform: rotate(90deg); }
 .threadUtilities > details > summary:hover, .threadUtilities > button:hover { background: var(--accentSoft); color: var(--text); }
-.actionDock { flex: none; width: min(calc(var(--thread-width) + 2 * var(--thread-gutter)), 100%); margin-inline: auto; display: grid; gap: 5px; padding: 0 var(--thread-gutter) 5px; min-width: 0; max-height: min(43vh, 390px); overflow: auto; scrollbar-width: thin; }
+.actionDock { flex: none; width: min(calc(var(--thread-width) + 2 * var(--thread-gutter)), 100%); margin-inline: auto; display: grid; grid-auto-rows: max-content; gap: 5px; padding: 0 var(--thread-gutter) 5px; min-width: 0; max-height: min(43vh, 390px); overflow: auto; scrollbar-width: thin; }
 .actionDock:empty { display: none; }
 .actionDockTitle { display: flex; align-items: center; gap: 7px; padding: 6px 2px 3px; border-top: 1px solid var(--border); font-size: 12px; }
 .actionDockTitle > svg { color: var(--warning); }

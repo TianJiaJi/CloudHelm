@@ -1,4 +1,9 @@
-.card { margin: 16px 0; padding: 14px; font-size: 13px; }
+.card { margin: 4px 0; padding: 14px; font-size: 13px; min-width: 0; box-sizing: border-box; }
+.card[data-pending] { display: flex; flex-direction: column; max-height: min(34vh, 330px); }
+.card header, .card > .hint { flex: none; }
+.card form { display: flex; flex-direction: column; min-height: 0; }
+.questions { min-height: 0; overflow-y: auto; overflow-wrap: anywhere; scrollbar-width: thin; }
+.card[data-pending] form { flex: 1; }
 .card header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .card header span, .hint { color: var(--muted); font-size: 12px; }
 .card fieldset { border: 0; padding: 0; margin: 16px 0; min-width: 0; }
@@ -8,6 +13,6 @@
 .option small { display: block; color: var(--muted); margin-top: 4px; line-height: 1.5; }
 .option em { font-size: 11px; font-style: normal; margin-left: 6px; color: var(--accent); }
 .card textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
-.card footer { display: flex; justify-content: flex-end; gap: 8px; }
+.card footer { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 .card button:disabled { opacity: .5; cursor: default; }
 .error { color: var(--dangerText); }
