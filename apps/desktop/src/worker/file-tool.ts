@@ -3,7 +3,7 @@ import { mkdir, open, stat as statLocalFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { Type, type Static } from 'typebox';
 import { OutputRedactor, prepareFileEdit, redactOutput,
-  FILE_DOWNLOAD_MAX_BYTES, FILE_READ_DEFAULT_BYTES, FILE_RENAME_SUFFIX_LIMIT, FILE_REDACTED_NOTE, FILE_TOOL_MAX_BYTES,
+  FILE_READ_DEFAULT_BYTES, FILE_RENAME_SUFFIX_LIMIT, FILE_REDACTED_NOTE, FILE_TOOL_MAX_BYTES,
   type BusinessTool, type FileFactReceipt, type FileInspection, type FileReadReceipt, type ProposedOperation } from '@cloudhelm/core';
 import type { SafetyGate } from '@cloudhelm/application';
 import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
@@ -13,7 +13,7 @@ import { assertRemoteReadAllowed, RemoteReadPolicyError, resolveRemoteReadTarget
 
 type Reply = { content: Array<{ type: 'text'; text: string }>; details: unknown; structuredContent?: unknown; isError?: boolean };
 
-const INTERIM_DESCRIPTION = '远端文件的 SFTP 辅助通道（v1.3）：终端是主执行面，常规查看、普通写入与编辑优先用单条终端命令；本通道主场景是过长内容与二进制的写入/上传，读取、列举与下载为辅助能力。read 读取有界文本（默认 128KiB、上限 1MiB，可 offset 续读；二进制、超限与续读返回事实收据）；write 写入不超过 1MiB 的文本（目标已存在时按 conflict 策略 error/skip/rename/overwrite 处理，overwrite 复用经审核的元数据保持替换）；upload 从用户已选本地源上传（同样受 1MiB 与 conflict 策略约束）；download 把远端常规文件流式下载到任务私有目录（上限 64MiB，收据含本地绝对路径与 sha256）；delete 删除常规文件（保留私有恢复副本）；ls 列目录（至多 500 项）；mkdir 递归创建目录。identity=root 时优先复用已确认的 root 会话，登录用户本身是 root 则走普通通道，否则请求建立 root SSH 会话（用户确认、凭据只进私有窗口）。所有远端变更经 SafetyGate；事实收据与操作反馈是唯一事实来源，不重放未知结果。';
+const INTERIM_DESCRIPTION = '远端文件的 SFTP 辅助通道（v1.3）：终端是主执行面，常规查看、普通写入与编辑优先用单条终端命令；本通道主场景是过长内容与二进制的写入/上传，读取、列举与下载为辅助能力。read 读取有界文本（默认 128KiB、上限 1MiB，可 offset 续读；二进制、超限与续读返回事实收据）；write 写入不超过 1MiB 的文本（目标已存在时按 conflict 策略 error/skip/rename/overwrite 处理，overwrite 复用经审核的元数据保持替换）；upload 从用户已选本地源上传（同样受 1MiB 与 conflict 策略约束）；download 把远端常规文件流式下载到任务私有目录（无大小上限，链路停滞才会失败；下载前 size 已知，预计超过 1GiB 时先用一句话向用户确认再下载，收据含本地绝对路径与 sha256）；delete 删除常规文件（保留私有恢复副本）；ls 列目录（每页 500 项，携带 nextCursor 时继续向后翻页，直到无 nextCursor 即完整）；mkdir 递归创建目录。identity=root 时优先复用已确认的 root 会话，登录用户本身是 root 则走普通通道，否则请求建立 root SSH 会话（用户确认、凭据只进私有窗口）。所有远端变更经 SafetyGate；事实收据与操作反馈是唯一事实来源，不重放未知结果。';
 
 const parameters = Type.Object({
   action: Type.Union([Type.Literal('read'), Type.Literal('write'), Type.Literal('upload'), Type.Literal('download'),
@@ -25,7 +25,8 @@ const parameters = Type.Object({
   content: Type.Optional(Type.String({ maxLength: FILE_TOOL_MAX_BYTES })),
   localPath: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
   offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 1_073_741_824 })),
-  maxBytes: Type.Optional(Type.Integer({ minimum: 1, maximum: FILE_TOOL_MAX_BYTES }))
+  maxBytes: Type.Optional(Type.Integer({ minimum: 1, maximum: FILE_TOOL_MAX_BYTES })),
+  cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 16 }))
 }, { additionalProperties: false });
 
 type FileParameters = Static<typeof parameters>;
@@ -248,8 +249,6 @@ export function createFileTool(deps: RemoteToolDependencies, gate: SafetyGate, e
       const statValue = await extras.io.stat(host.id, target, channel.sessionId);
       if (!statValue) return receipt({ status: 'path-not-found', path: target });
       if (statValue.kind !== 'file') return receipt({ status: 'not-a-regular-file', path: target });
-      if (statValue.size > FILE_DOWNLOAD_MAX_BYTES)
-        return receipt({ status: 'file-too-large', path: target, bytes: statValue.size, maxBytes: FILE_DOWNLOAD_MAX_BYTES });
       const directory = extras.downloadDirectory;
       await mkdir(directory, { recursive: true });
       const base = path.posix.basename(target).replace(/[\u0000-\u001f\u007f/\\]/gu, '_').trim();
@@ -262,7 +261,7 @@ export function createFileTool(deps: RemoteToolDependencies, gate: SafetyGate, e
       }
       const handle = await open(localPath, 'w', 0o600);
       try {
-        const result = await extras.io.download(host.id, target, { maxBytes: FILE_DOWNLOAD_MAX_BYTES, signal,
+        const result = await extras.io.download(host.id, target, { signal,
           sink: async (chunk) => { await handle.write(chunk); } }, channel.sessionId);
         await handle.close();
         const downloaded = { status: 'downloaded' as const, remotePath: target, localPath,
@@ -288,10 +287,12 @@ export function createFileTool(deps: RemoteToolDependencies, gate: SafetyGate, e
     ls: async (_id, host, params, signal) => {
       const target = resolveTarget(params.path);
       const channel = params.identity === 'root' ? await rootChannel('ls', host, target, signal) : {};
-      const result = await extras.io.list(host.id, target, channel.sessionId);
+      const result = await extras.io.list(host.id, target, channel.sessionId, params.cursor);
       if (!result) return receipt({ status: 'path-not-found', path: target });
-      const listed = { status: 'listed' as const, path: target, entries: result.entries, truncated: result.truncated };
-      return { content: [{ type: 'text', text: `[file.ls ${JSON.stringify({ status: 'listed', path: target, truncated: result.truncated, entries: result.entries.length })}]\n${JSON.stringify(result.entries)}` }],
+      const listed = { status: 'listed' as const, path: target, entries: result.entries, truncated: result.truncated,
+        ...(result.nextCursor !== undefined ? { nextCursor: result.nextCursor } : {}) };
+      return { content: [{ type: 'text', text: `[file.ls ${JSON.stringify({ status: 'listed', path: target, truncated: result.truncated,
+        ...(result.nextCursor !== undefined ? { nextCursor: result.nextCursor } : {}), entries: result.entries.length })}]\n${JSON.stringify(result.entries)}` }],
         details: listed, structuredContent: listed };
     },
     mkdir: async (id, host, params, signal) => {

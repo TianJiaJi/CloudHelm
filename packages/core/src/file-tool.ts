@@ -30,8 +30,8 @@ export const FILE_CONFLICT_STRATEGIES: readonly FileConflictStrategy[] = [
 /** Adjudicated constants; single source for every layer. */
 export const FILE_TOOL_MAX_BYTES = 1_048_576;
 export const FILE_READ_DEFAULT_BYTES = 131_072;
+/** Listing page size; listings paginate via nextCursor instead of truncating. */
 export const FILE_LIST_MAX_ENTRIES = 500;
-export const FILE_DOWNLOAD_MAX_BYTES = 64 * 1_048_576;
 export const FILE_RENAME_SUFFIX_LIMIT = 50;
 
 /** Neutral fact note for reads whose content was redacted by policy. */
@@ -79,6 +79,8 @@ export interface FileListReceipt {
   path: string;
   entries: RemoteFileEntry[];
   truncated: boolean;
+  /** Opaque cursor for the next page; absent when the listing is complete. */
+  nextCursor?: string;
 }
 
 export interface FileDownloadedReceipt {

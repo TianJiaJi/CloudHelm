@@ -1,11 +1,12 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Server, utils } from 'ssh2';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HostKeyError, SshTransport, type SshHost } from '@cloudhelm/adapters';
 import { prepareManualSftp, uploadManualSftp } from '../../../apps/desktop/src/worker/manual-sftp.js';
+import { openLocalUploadSource, streamSftpUpload } from '../../../apps/desktop/src/worker/sftp-streaming-upload.js';
 
 const status = utils.sftp.STATUS_CODE;
 const mode = utils.sftp.OPEN_MODE;
@@ -105,5 +106,49 @@ describe('manual SFTP over a real loopback SSH connection', () => {
     const target = await prepareManualSftp(ssh, host.id, host.username, '.');
     await ssh.connect(host, credentials);
     await expect(uploadManualSftp(ssh, target, [path.join(local, 'unread.txt')])).rejects.toThrow('连接或登录账户已变化');
+  });
+
+  it('uploads batches beyond the retired 16-file ceiling', async () => {
+    const paths: string[] = [];
+    for (let index = 0; index < 20; index++) {
+      const source = path.join(local, `batch-${index}.txt`);
+      await writeFile(source, `batch file ${index}`);
+      paths.push(source);
+    }
+    const target = await prepareManualSftp(ssh, host.id, host.username, '.');
+    const upload = await uploadManualSftp(ssh, target, paths);
+    if (upload.status !== 'finished') throw new Error('Expected a finished batch upload');
+    expect(upload.stopped).toBe(false);
+    expect(upload.files).toHaveLength(20);
+    expect(upload.files.every((file) => file.status === 'uploaded')).toBe(true);
+    expect(files.get('/upload/batch-19.txt')?.toString()).toBe('batch file 19');
+  });
+
+  it('accepts local sources larger than the retired 1GiB ceiling (sparse identity check)', async () => {
+    const sparse = path.join(local, 'sparse-giant.bin');
+    const handle = await open(sparse, 'w');
+    try { await handle.truncate(1024 ** 3 + 1024); } finally { await handle.close(); }
+    const source = await openLocalUploadSource(sparse);
+    expect(source.size).toBeGreaterThan(1024 ** 3);
+    await source.file.close();
+    await rm(sparse, { force: true });
+  });
+
+  it('aborts before rename when the streamed sha256 misses the pre-hash', async () => {
+    const source = path.join(local, 'pinned.txt');
+    await writeFile(source, 'artifact-bytes');
+    const target = await prepareManualSftp(ssh, host.id, host.username, '.');
+    const wrong = await ssh.withSftpSession(host.id, async (sftp) => streamSftpUpload(sftp, {
+      localPath: source, directory: target.directory, name: 'pinned.txt',
+      check: () => undefined, touch: () => undefined, expectedSha256: '0'.repeat(64) }));
+    expect(wrong.status).toBe('hash-mismatch');
+    expect(wrong.sha256).not.toBe('0'.repeat(64));
+    expect(files.has('/upload/pinned.txt')).toBe(false);
+    expect([...files.keys()].some((entry) => entry.includes('.cloudhelm-upload-'))).toBe(false);
+    const correct = await ssh.withSftpSession(host.id, async (sftp) => streamSftpUpload(sftp, {
+      localPath: source, directory: target.directory, name: 'pinned.txt',
+      check: () => undefined, touch: () => undefined, expectedSha256: wrong.sha256 }));
+    expect(correct.status).toBe('uploaded');
+    expect(files.get('/upload/pinned.txt')?.toString()).toBe('artifact-bytes');
   });
 });

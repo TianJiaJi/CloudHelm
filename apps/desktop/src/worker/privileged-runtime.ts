@@ -242,12 +242,13 @@ export class PrivilegedRuntime implements OperationExecutor {
   /** Root-SFTP scope for confirmed ssh-mode sessions only (sudo sessions never
    * elevate SFTP, su is stateless). Validates the grant before every use. */
   rootSftp<T>(taskId: string, sessionId: string, hostId: string,
-    work: (sftp: import('ssh2').SFTPWrapper, assertActive: () => void) => Promise<T>): Promise<T> {
+    work: (sftp: import('ssh2').SFTPWrapper, assertActive: () => void, touch?: () => void) => Promise<T>,
+    activityTimeoutMs?: number): Promise<T> {
     const entry = this.entries.get(sessionId);
     if (!entry || entry.taskId !== taskId || entry.host.id !== hostId || entry.mode !== 'ssh' || !entry.ssh)
       throw new Error('Confirmed root SSH session unavailable');
     this.grants.get(sessionId, taskId, hostId);
-    return entry.ssh.withSftpSession(hostId, work);
+    return entry.ssh.withSftpSession(hostId, work, undefined, undefined, activityTimeoutMs);
   }
 
   private async prepare(operation: ProposedOperation): Promise<ProposedOperation> {
