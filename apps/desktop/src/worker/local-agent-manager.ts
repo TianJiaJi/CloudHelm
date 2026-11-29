@@ -52,6 +52,8 @@ export interface LocalAgentManagerConfig {
   assertTaskActive(): void;
   hostExists(hostId: string): boolean;
   localScopes(): readonly LocalScope[];
+  /** Task download directory injected into the subagent prompt as read-only input. */
+  downloadDirectory(): string | undefined;
   event(event: AppEvent): void;
   parentTurnActive(): boolean;
   /** Remote push channel; absent disables push_artifact entirely. */
@@ -294,7 +296,8 @@ export class LocalAgentManager {
         agentId, taskId: this.config.taskId, directory,
         systemPrompt: buildSubagentSystemPrompt({ taskId: this.config.taskId, agentId, kind: entry.record.kind,
           ...(entry.record.targetHostId ? { targetHostId: entry.record.targetHostId } : {}),
-          agentDirectory: directory, localScopes: this.config.localScopes() }),
+          agentDirectory: directory, localScopes: this.config.localScopes(),
+          ...(this.config.downloadDirectory() ? { downloadDirectory: this.config.downloadDirectory() } : {}) }),
         profile: this.config.profile(),
         tools: [createSubagentHandoffTool((receipt) => this.commitReceipt(agentId, receipt)),
           createSubagentAskMainTool((request) => this.askMain(agentId, request)),

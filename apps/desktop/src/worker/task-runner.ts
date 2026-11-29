@@ -190,6 +190,7 @@ export class TaskRunner {
       assertTaskActive: () => this.assertRemoteActive(),
       hostExists: (hostId) => this.hosts.some((host) => host.id === hostId),
       localScopes: () => this.task.localScopes ?? [],
+      downloadDirectory: () => this.storage ? `${this.storage.directory.replace(/[\\/]+$/u, '')}/downloads` : undefined,
       event: (event) => this.signals.event(event),
       parentTurnActive: () => this.agent?.isStreaming === true,
       ...(this.subagentUpload ? { push: {
@@ -279,7 +280,7 @@ export class TaskRunner {
     const remoteTools = [...createRemoteTools(remoteDeps, gate),
       ...(this.fileIo ? [createFileTool(remoteDeps, gate, { io: this.fileIo,
         downloadDirectory: this.storage ? `${this.storage.directory.replace(/[\\/]+$/u, '')}/downloads` : undefined })] : [])];
-    const currentSystemPrompt = createTaskPrompt(this.task, this.hosts, () => this.operationViews(), () => this.verificationOperations(), this.privileged, () => this.journal.hasReport(), () => this.intents.snapshot(), () => this.journal.submissionClosed(), this.environment, () => this.subagents.available());
+    const currentSystemPrompt = createTaskPrompt(this.task, this.hosts, () => this.operationViews(), () => this.verificationOperations(), this.privileged, () => this.journal.hasReport(), () => this.intents.snapshot(), () => this.journal.submissionClosed(), this.environment, () => !!this.storage);
     this.agent = await createConversationSession({
       thinkingLevel, profile: this.profile, storage: this.storage,
       inputSelected: async (input) => { await this.intents.inputSelected(input); this.subagents.select(input.document?.requestId ?? input.id); }, inputDelivered: (id, entryId) => this.intents.inputDelivered(id, entryId),

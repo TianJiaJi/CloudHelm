@@ -26,18 +26,21 @@ it('refreshes bounded backend applicability and file preview/commit hints withou
   expect(first.tools).not.toHaveProperty('request_root_session');
   expect(first.tools).toMatchObject({ inspect_host_environment: true, query_operation_history: true,
     prepare_remote_edit: 'conditional', apply_remote_edit: 'conditional', restore_remote_edit: 'conditional', check_remote_edit: 'conditional' });
-  expect(first).toMatchObject({ tools: { read_selected_text_file: false, list_selected_directory: false, upload_selected_file: false,
+  expect(first).toMatchObject({ tools: { delegate_spawn: false, delegate_send: false, delegate_kill: false,
+    delegate_wait: false, delegate_status: false,
     read_operation_log: true, submit_verification: false, record_reconciled_result: false }, reportCount: 0, unresolvedCount: 0 });
-  // Preserve the existing 12900-character guard while hardening the dynamic tail.
-  expect(prompt().length).toBeLessThan(12900);
+  // 防膨胀护栏（子代理 v1.5 五 delegate 键入适用性投影）：实测 14693，×1.08 取 15900。
+  expect(prompt().length).toBeLessThan(15900);
   if (process.env.CLOUDHELM_PROMPT_BUDGET === '1') console.info('CloudHelm task prompt budget:', JSON.stringify({ taskPromptChars: prompt().length }));
   expect(prompt()).toContain('- Hosts: "host: environment not observed".');
   expect(prompt()).toContain('latest user input excerpt="只解释错误"');
   expect(prompt()).toContain('- In flight: 0 operation(s); 0 unresolved operation(s).');
   current.localScopes = [{ path: 'C:/selected', kind: 'directory' }];
   operations = [operation('write', { readOnly: false }), operation('unknown', { status: 'unknown', effects: 'possible' })];
-  expect(facts(prompt())).toMatchObject({ tools: { read_selected_text_file: true, list_selected_directory: true,
-    upload_selected_file: true, submit_verification: false, record_reconciled_result: true }, reportCount: 1, unresolvedCount: 1 });
+  // Local selections stay prompt facts; the retired local-tool hints left the table with them.
+  expect(facts(prompt()).tools).not.toHaveProperty('read_selected_text_file');
+  expect(facts(prompt()).tools).not.toHaveProperty('upload_selected_file');
+  expect(facts(prompt())).toMatchObject({ tools: { submit_verification: false, record_reconciled_result: true }, reportCount: 1, unresolvedCount: 1 });
   reported = true;
   expect(facts(prompt())).toMatchObject({ tools: { submit_verification: false }, reportPending: false });
   expect(prompt()).toContain('not host-wide locks or approval');

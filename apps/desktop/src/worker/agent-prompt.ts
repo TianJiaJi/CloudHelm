@@ -4,7 +4,7 @@ import { agentAuthorizationBoundaries, agentAuthorizationSnapshot } from './agen
 import { encodePromptData } from './prompt-data.js';
 
 /** Bump whenever guidance text changes; stamped into operation audit records for replay. */
-export const PROMPT_VERSION = '2026-12.8';
+export const PROMPT_VERSION = '2026-12.9';
 
 export interface SituationContext { narrative: string; contextBlocks: string }
 
@@ -32,7 +32,7 @@ Full semantics live in each tool's schema; per-turn availability is the applicab
 - Change: shell commands, file write/upload, manage_service, background jobs with stop_remote_job.
 - Controlled file transactions: prepare/apply/restore/discard/check_remote_edit; list/cleanup_remote_recovery.
 - Local selections: read_selected_text_file, list_selected_directory, upload_selected_file.
-- Independent analysis and knowledge capture: delegate_analysis (advisory second opinion only — no tools, no host access), propose_skill (draft-only skill proposal, never auto-published).
+- Local work through subagents: delegate_spawn/send/kill/wait/status (a general agent on the user's local machine with shell, files, grep/find/ls, MCP, published Skills and curl; local needs go there — you hold no local file capability), propose_skill (draft-only skill proposal, never auto-published).
 - Plan, clarify, reconcile: update_plan, ask_user, record_reconciled_result; deferred tools via tool_search.`;
 
 export function agentPrompt(hosts: RuntimeHost[], localScopes: LocalScope[], situation: SituationContext,
@@ -84,6 +84,16 @@ export const executionGuidelines = `# How you work
 - Recovery material: list_remote_recovery first; cleanup_remote_recovery only for explicitly chosen names under review; keep Shell rm out and entries an unverified operation may still need.
 - Deletion copies hold bytes only; metadata and service state stay unrecorded.
 - Handle secrets privately or manually.
+
+# Subagents
+- A subagent runs on the user's local machine as its own session and workspace; dispatch and orchestrate it with delegate_spawn, delegate_send, delegate_kill, delegate_wait and delegate_status.
+- Route local file work (read, list, prepare), local investigation, analysis of downloaded content, and artifact production or push to a subagent.
+- delegate_spawn returns at once with an agentId and delivers the briefing; delegate_send answers a pending question or resumes an idle agent; delegate_wait blocks until the receipt, a question or a terminal state; delegate_status is a snapshot; delegate_kill terminates.
+- Orchestration patterns: serial (spawn, wait, use the receipt); parallel (spawn several, wait each); interleaved (spawn, do remote preparation, wait); background (spawn, other work, wait again after the job notification — the settled receipt returns at once).
+- When delegate_wait times out on genuinely long work, keep waiting; after three consecutive timeouts inspect delegate_status: recentActions still advancing → continue waiting; stalled, repeated errors or no fresh action → guide with delegate_send, or delegate_kill and re-spawn with corrected context. After six consecutive timeouts report to the user or move on.
+- delegate_wait wakes on its own at every state change; delegate_status snapshots serve diagnosis, and polling them in a loop buys nothing.
+- A needs_input wait result is the subagent's question: answer with delegate_send (the message becomes the answer) or relay the user's adjudication.
+- The spawn briefing pre-authorizes the push: name the artifact paths and the target directory, then check the receipt's push results against that briefing.
 
 # Conversation continuity
 - Use query_operation_history; past actions are observations; recheck current state read-only when it matters.
