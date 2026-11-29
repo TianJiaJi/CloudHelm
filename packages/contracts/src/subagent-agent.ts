@@ -80,6 +80,8 @@ export interface SubagentAgentRecord {
   finishedAt?: number;
   receipt?: SubagentReceipt;
   pendingQuestion?: SubagentPendingQuestion;
+  /** Failure cause for status 'failed'; projection only, never a secret. */
+  error?: string;
 }
 
 /** delegate_wait structured result: done carries the ledger receipt,
@@ -91,7 +93,7 @@ export type DelegateWaitResult =
   | { status: 'needs_input'; question: string; options?: string[] }
   | { status: 'running'; elapsedMs: number; latestAction?: SubagentActionEvent }
   | { status: 'idle' }
-  | { status: 'failed' }
+  | { status: 'failed'; error?: string }
   | { status: 'recycled' }
   | { status: 'killed' }
   | { status: 'interrupted' };

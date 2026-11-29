@@ -10,6 +10,8 @@ import { VerificationRoundTracker } from './verification-round.js';
 import { randomUUID } from 'node:crypto';
 import type { PrivilegedTaskAccess } from './privileged-access.js';
 import { ElevationRouteMemory } from './elevation-route-memory.js';
+import { LocalAgentManager } from './local-agent-manager.js';
+import { createDelegateTools } from './delegate-tools.js';
 import { ConversationTerminalPool, type TerminalManager } from '@cloudhelm/application';
 import { BashAnalyzer, createConversationSession } from '@cloudhelm/adapters';
 import { needsTaskReviewer, resolveTaskReviewer } from './task-review-client.js';
@@ -24,7 +26,8 @@ import { observeProgressTools } from './task-progress-observer.js';
 import { ActionRecorder } from '@cloudhelm/application';
 import { createJsonlSink, withActionRecording, type JobEventNotification } from './tool-action-hook.js';
 import { RequestBudgetError, PrivilegeError, privilegeGuidance, safeDiagnostic, type ConversationSession, type SessionStorage, type DiagnosticEvent, type OperationResult, type OperationExecutor, type OperationScope, type ScriptInspector } from '@cloudhelm/core';
-import type { LocalScope, OperationView, InterruptionSource, UserInterruption, PreauthorizationScope, PublishPackageView, ReviewMode, ResumeReason, TaskStatus, TaskView } from '@cloudhelm/contracts';
+import type { LocalScope, OperationView, InterruptionSource, UserInterruption, PreauthorizationScope, PublishPackageView, ReviewMode, ResumeReason, SubagentAgentKind, SubagentAgentRecord, SubagentAnswerPayload, TaskStatus, TaskView } from '@cloudhelm/contracts';
+import type { DelegateStatusResult, DelegateWaitResult } from '@cloudhelm/contracts';
 import { isActiveTaskStatus, mergeConnectionLosses } from '@cloudhelm/contracts';
 import type { RuntimeHost, RuntimeProfile } from '@cloudhelm/contracts/runtime';
 import { deriveInputIntent } from './task-intent.js';
@@ -73,6 +76,7 @@ export class TaskRunner {
   private readonly recorder: ActionRecorder;
   private readonly shell: ShellRuntime;
   private readonly subagents: SubagentTool;
+  private readonly localAgents: LocalAgentManager;
 
   constructor(
     readonly task: TaskView,
@@ -172,6 +176,21 @@ export class TaskRunner {
     this.profile = profile;
     this.requestCount = task.requestCount;
     this.budget = new TaskRequestBudget(task.id, signals.budget);
+    this.localAgents = new LocalAgentManager({
+      taskId: task.id,
+      storageDirectory: () => this.storage?.directory,
+      profile: () => this.profile,
+      reserve: async (attempt, signal) => {
+        const budget = await this.budget.reserve(attempt, signal);
+        this.requestCount = Math.max(this.requestCount, budget.totalUsed);
+        this.signals.event({ type: 'task-status', taskId: this.task.id, status: this.status, requestCount: this.requestCount });
+      },
+      assertTaskActive: () => this.assertRemoteActive(),
+      hostExists: (hostId) => this.hosts.some((host) => host.id === hostId),
+      localScopes: () => this.task.localScopes ?? [],
+      event: (event) => this.signals.event(event),
+      parentTurnActive: () => this.agent?.isStreaming === true
+    });
     this.recovery = new RecoveryManager({
       hosts: this.hosts, terminal, terminalPool: this.terminalPool, budget: this.budget,
       agent: () => this.agent,
@@ -271,6 +290,7 @@ export class TaskRunner {
         ...createWorkspaceContextTools(this.task.id, this.hosts, () => this.operationViews(), this.environment, () => this.assertRemoteActive(),
           () => this.shell.jobSummaries()),
         this.subagents.tool(),
+        ...createDelegateTools(this.localAgents, { storageAvailable: () => !!this.storage }),
         createProposeSkillTool(() => this.assertRemoteActive(), (draft) =>
           this.signals.event({ type: 'skill-draft-proposed', taskId: this.task.id, draft })),
         ...this.journal.tools().filter((tool) => tool.name !== 'submit_verification')], this.progress, () => this.operationViews()),
@@ -336,6 +356,21 @@ export class TaskRunner {
   answerClarification(id: string, answers: unknown): void { this.intents.answerClarification(id, answers); }
   cancelClarification(id: string): void { this.intents.cancelClarification(id); }
   stopSubagent(id: string): void { this.subagents.stop(id); }
+
+  spawnSubagent(briefing: string, targetHostId: string, kind: SubagentAgentKind): { agentId: string } {
+    return this.localAgents.spawn({ briefing, targetHostId, kind });
+  }
+  sendSubagent(agentId: string, message: string): Promise<'answered' | 'running'> {
+    return this.localAgents.send(agentId, message);
+  }
+  killSubagent(agentId: string): void { this.localAgents.kill(agentId); }
+  waitSubagent(agentId: string, timeoutSeconds?: number): Promise<DelegateWaitResult> {
+    const seconds = Math.max(1, Math.min(300, timeoutSeconds ?? 60));
+    return this.localAgents.wait(agentId, seconds * 1000);
+  }
+  statusSubagent(agentId: string): DelegateStatusResult { return this.localAgents.status(agentId); }
+  answerSubagent(answer: SubagentAnswerPayload): 'answered' { return this.localAgents.answer(answer); }
+  subagentAgentRecords(): SubagentAgentRecord[] { return this.localAgents.records(); }
 
   preparationSnapshot(scopes: LocalScope[] = [], pendingIntent?: import('@cloudhelm/contracts').TaskIntentState): PreparationSnapshot {
     return taskContextSnapshot({ agent: this.agent, task: this.task, hosts: this.hosts, scopes, environment: this.environment,
@@ -410,6 +445,7 @@ export class TaskRunner {
 
   async close(): Promise<void> {
     this.reviews.close();
+    this.localAgents.shutdown();
     await this.agent?.abort();
     await this.agent?.waitForIdle();
     this.dispose();
@@ -418,6 +454,7 @@ export class TaskRunner {
   /** Releases the task's terminals after the conversation has been deleted. */
   dispose(): void {
     this.subagents.reset();
+    this.localAgents.shutdown();
     this.invalidateElevation();
     this.reviews.close();
     this.intents.disposeInputQueue();
@@ -500,7 +537,7 @@ export class TaskRunner {
 
   /** Completed background-job notifications that ride along on the next tool result. */
   private drainJobEvents(): JobEventNotification[] {
-    return this.shell.drainJobEvents();
+    return [...this.shell.drainJobEvents(), ...this.localAgents.drainJobEvents()];
   }
 
   private assertRemoteActive(): void {

@@ -352,6 +352,37 @@ export class WorkerServer {
         return runner.cancelClarification(call.requestId);
       }
       case 'stop-subagent': return this.tasks.get(call.taskId)?.stopSubagent(call.id);
+      case 'spawn-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        return runner.spawnSubagent(call.briefing, call.targetHostId, call.kind);
+      }
+      case 'send-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        return runner.sendSubagent(call.agentId, call.message);
+      }
+      case 'kill-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        runner.killSubagent(call.agentId);
+        return;
+      }
+      case 'wait-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        return runner.waitSubagent(call.agentId, call.timeoutSeconds);
+      }
+      case 'status-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        return runner.statusSubagent(call.agentId);
+      }
+      case 'answer-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        return runner.answerSubagent(call.answer);
+      }
       case 'cancel-queued-input': {
         const runner = this.tasks.get(call.taskId);
         if (!runner) throw new Error('Input queue unavailable; no conversation was restored');

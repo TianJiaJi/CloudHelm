@@ -59,8 +59,10 @@ async function setup(options: { singleLarge?: boolean; reply?: () => Promise<Fix
     references: { save() {}, read() { throw new Error('No reference selected'); } } as unknown as ReferenceStore,
     connectHost: async () => { throw new Error('Test must not connect SSH'); },
     takeSelections: () => [], restoreSelections() {} });
+  // 560 repeats keep the input substantial while leaving the v1.5 delegate
+  // tool frame room inside the 64k fixture window after native compaction.
   const input: StructuredSend = { conversationId: task.id, hostId: null, localSelectionTokens: [],
-    document: { requestId: 'new-real-input', parts: [{ type: 'text', text: 'New explicit inspect-only request. '.repeat(640) }] } };
+    document: { requestId: 'new-real-input', parts: [{ type: 'text', text: 'New explicit inspect-only request. '.repeat(560) }] } };
   return { state, store, worker, task, input, fixture, original, file, calls, events, budgetCalls, closed,
     hold: (next: typeof hold) => { hold = next; } };
 }
