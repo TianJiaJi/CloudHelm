@@ -32,6 +32,8 @@ import { InputCommitClient } from './input-commit-client.js';
 import { OperationCommitClient } from './operation-commit-client.js';
 import { RequestBudgetClient } from './request-budget-client.js';
 import { createRemoteFileIo } from './remote-file-io.js';
+import { streamSftpUpload } from './sftp-streaming-upload.js';
+import { SUBAGENT_PUSH_ACTIVITY_TIMEOUT_MS, type SubagentPushUpload } from './subagent-push-tool.js';
 import { unreviewedMode } from './unreviewed-mode.js';
 
 export class WorkerServer {
@@ -325,7 +327,8 @@ export class WorkerServer {
               return probe.exitCode === 0 && !canonical.includes('\n') && isValidRemotePath(canonical) ? { canonical } : { failed: true as const };
             } catch { return { failed: true as const }; }
           }, (hostId, command) => this.ssh.execFixed(hostId, command),
-          createRemoteFileIo({ taskId: call.task.id, hosts: call.hosts, ssh: this.ssh, privileged: this.privileged }));
+          createRemoteFileIo({ taskId: call.task.id, hosts: call.hosts, ssh: this.ssh, privileged: this.privileged }),
+          this.subagentPushUpload());
         this.tasks.set(call.task.id, runner);
         const start = runner.start(call.restored, call.thinkingLevel, call.document, call.initialMessage, call.intent);
         if (call.restored) {
@@ -583,6 +586,20 @@ export class WorkerServer {
   }
 
   private requestApproval(view: ApprovalView): Promise<boolean> { return this.approvals.request(view); }
+
+  /** Narrow streaming-upload port for subagent push_artifact; the tool never
+   * sees the transport, and the transfer keeps the activity-timeout model
+   * with no size ceiling. */
+  private subagentPushUpload(): SubagentPushUpload {
+    return (hostId, options) => this.ssh.withSftpSession(hostId, (sftp, assertActive, touch) =>
+      streamSftpUpload(sftp, {
+        localPath: options.localPath, directory: options.directory, name: options.name,
+        expectedSha256: options.expectedSha256,
+        check: () => { assertActive(); options.check(); },
+        touch: () => { assertActive(); touch?.(); },
+        beforeCommit: options.beforeCommit
+      }), undefined, undefined, SUBAGENT_PUSH_ACTIVITY_TIMEOUT_MS);
+  }
 
   private extendApproval(id: string, extendMs?: number): { expiresAt: number; hardExpiresAt: number } | undefined {
     return this.approvals.renew(id, extendMs);

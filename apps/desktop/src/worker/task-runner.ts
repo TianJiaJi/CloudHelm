@@ -37,6 +37,7 @@ import { RecoveryManager } from './recovery-manager.js';
 import { createRemoteTools } from './remote-tools.js';
 import type { RemoteToolDependencies } from './remote-tool-dependencies.js';
 import type { RemoteFileIo } from './remote-file-io.js';
+import type { SubagentPushUpload } from './subagent-push-tool.js';
 import { createFileTool } from './file-tool.js';
 import { ShellRuntime } from './shell-runtime.js';
 import { createShellTool } from './shell-tool.js';
@@ -96,7 +97,8 @@ export class TaskRunner {
     private readonly readRemoteFile?: (hostId: string, path: string, cwd: string | undefined, signal?: AbortSignal, maxBytes?: number) => Promise<import('./remote-tool-dependencies.js').RemoteFileSnapshot>,
     private readonly verifyDefaultCwd?: (hostId: string, path: string) => Promise<{ canonical: string } | { failed: true }>,
     private readonly probeExec?: (hostId: string, command: string) => Promise<{ exitCode: number; output: string }>,
-    private readonly fileIo?: RemoteFileIo
+    private readonly fileIo?: RemoteFileIo,
+    private readonly subagentUpload?: SubagentPushUpload
   ) {
     this.subagents = new SubagentTool({ taskId: task.id, assertActive: () => this.assertRemoteActive(),
       generation: () => this.requestGeneration(), profile: () => this.profile,
@@ -189,7 +191,15 @@ export class TaskRunner {
       hostExists: (hostId) => this.hosts.some((host) => host.id === hostId),
       localScopes: () => this.task.localScopes ?? [],
       event: (event) => this.signals.event(event),
-      parentTurnActive: () => this.agent?.isStreaming === true
+      parentTurnActive: () => this.agent?.isStreaming === true,
+      ...(this.subagentUpload ? { push: {
+        upload: this.subagentUpload,
+        ensureTerminal: (hostId) => this.ensureTerminal(hostId),
+        scope: (host, terminalId, cwd) => this.scope(host, terminalId, cwd),
+        runOperation: (gate, operation, signal, label) => this.execution.runOperation(gate, operation, signal, label),
+        createGate: (executor) => this.execution.createGate(executor),
+        hostOf: (hostId) => this.hosts.find((host) => host.id === hostId)
+      } } : {})
     });
     this.recovery = new RecoveryManager({
       hosts: this.hosts, terminal, terminalPool: this.terminalPool, budget: this.budget,

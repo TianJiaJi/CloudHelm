@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { ReserveModelAttempt } from '@cloudhelm/adapters';
-import { createLocalAgentSession, subagentMirrorText,
+import { createLocalAgentSession, subagentArtifactsDirectory, subagentMirrorText,
   type LocalAgentAction, type LocalAgentSession, type LocalAgentTurnResult } from '@cloudhelm/adapters';
 import type { SessionProfile } from '@cloudhelm/core';
 import type { AppEvent, DelegateStatusResult, DelegateWaitResult, LocalScope, SubagentActionEvent,
@@ -9,6 +9,7 @@ import type { AppEvent, DelegateStatusResult, DelegateWaitResult, LocalScope, Su
 import { hasJournalCredentials } from './journal-secrets.js';
 import { createSubagentAskMainTool, type SubagentAskOutcome, type SubagentAskRequest } from './subagent-ask-main-tool.js';
 import { createSubagentHandoffTool } from './subagent-handoff-tool.js';
+import { createSubagentPushTool, type SubagentPushChannel } from './subagent-push-tool.js';
 import { buildSubagentSystemPrompt } from './subagent-prompt.js';
 import type { JobEventNotification } from './tool-action-hook.js';
 
@@ -53,6 +54,8 @@ export interface LocalAgentManagerConfig {
   localScopes(): readonly LocalScope[];
   event(event: AppEvent): void;
   parentTurnActive(): boolean;
+  /** Remote push channel; absent disables push_artifact entirely. */
+  push?: SubagentPushChannel;
   maxActive?: number;
   idleRecycleMs?: number;
   askTimeoutMs?: number;
@@ -63,6 +66,8 @@ interface AgentEntry {
   record: SubagentAgentRecord;
   recentActions: SubagentActionEvent[];
   waiters: Set<() => void>;
+  /** Runtime-only push-denial accounting per resolved artifact path. */
+  pushDenied: Map<string, number>;
   ask?: { resolve(outcome: SubagentAskOutcome): void; timer: NodeJS.Timeout };
   askResolution?: 'answered' | 'timeout';
   recycleTimer?: NodeJS.Timeout;
@@ -106,7 +111,7 @@ export class LocalAgentManager {
     const agentId = `sa-${randomUUID()}`;
     const record: SubagentAgentRecord = { agentId, taskId: this.config.taskId, briefing, targetHostId,
       kind: input.kind ?? 'prepare', status: 'running', createdAt: this.now() };
-    const entry: AgentEntry = { record, recentActions: [], waiters: new Set() };
+    const entry: AgentEntry = { record, recentActions: [], waiters: new Set(), pushDenied: new Map() };
     this.entries.set(agentId, entry);
     this.persist(entry);
     void this.launch(entry, storageDirectory, briefing);
@@ -236,7 +241,7 @@ export class LocalAgentManager {
       const wasLive = isLiveStatus(record.status);
       const status: SubagentAgentStatus = wasLive ? 'interrupted' : record.status;
       const restored: SubagentAgentRecord = { ...record, status, ...(wasLive ? { finishedAt: this.now() } : {}) };
-      const entry: AgentEntry = { record: restored, recentActions: [], waiters: new Set(),
+      const entry: AgentEntry = { record: restored, recentActions: [], waiters: new Set(), pushDenied: new Map(),
         ...(status !== 'done' ? { dead: true } : {}) };
       this.entries.set(restored.agentId, entry);
     }
@@ -270,6 +275,19 @@ export class LocalAgentManager {
   private async launch(entry: AgentEntry, storageDirectory: string, briefing: string): Promise<void> {
     const agentId = entry.record.agentId;
     const directory = join(storageDirectory.replace(/[\\/]+$/u, ''), 'subagents', agentId);
+    // push_artifact exists only when the spawn bound a target host and the
+    // assembly provided the remote push channel; the model can never pick a host.
+    const pushTool = this.config.push && entry.record.targetHostId
+      ? createSubagentPushTool(this.config.push, {
+        agentId, taskId: this.config.taskId, targetHostId: entry.record.targetHostId,
+        artifactsDirectory: subagentArtifactsDirectory(directory),
+        noteDenied: (artifactPath) => { entry.pushDenied.set(artifactPath, (entry.pushDenied.get(artifactPath) ?? 0) + 1); },
+        deniedCount: (artifactPath) => entry.pushDenied.get(artifactPath) ?? 0,
+        action: (text, isError, durationMs) => this.recordAction(entry, { agentId, taskId: this.config.taskId, kind: 'push',
+          text: subagentMirrorText(text), ...(isError !== undefined ? { isError } : {}),
+          ...(durationMs !== undefined ? { durationMs } : {}), createdAt: this.now() })
+      })
+      : undefined;
     let session: LocalAgentSession;
     try {
       session = await createLocalAgentSession({
@@ -279,7 +297,8 @@ export class LocalAgentManager {
           agentDirectory: directory, localScopes: this.config.localScopes() }),
         profile: this.config.profile(),
         tools: [createSubagentHandoffTool((receipt) => this.commitReceipt(agentId, receipt)),
-          createSubagentAskMainTool((request) => this.askMain(agentId, request))],
+          createSubagentAskMainTool((request) => this.askMain(agentId, request)),
+          ...(pushTool ? [pushTool] : [])],
         reserve: this.config.reserve,
         assertActive: () => this.assertActive(entry),
         event: (action) => this.recordAction(entry, action),
@@ -330,13 +349,16 @@ export class LocalAgentManager {
     });
   }
 
-  /** Delivers an answer to the live ask and moves the agent back to running. */
+  /** Delivers an answer to the live ask and moves the agent back to running.
+   * An explicit answer also re-opens the push channel: denial accounting for
+   * this agent resets so the subagent may propose again after ask_main. */
   private deliverAnswer(entry: AgentEntry, answer: string): void {
     const ask = entry.ask;
     if (!ask) return;
     clearTimeout(ask.timer);
     entry.ask = undefined;
     entry.askResolution = 'answered';
+    entry.pushDenied.clear();
     entry.record.pendingQuestion = undefined;
     entry.record.status = 'running';
     this.recordAction(entry, { agentId: entry.record.agentId, taskId: this.config.taskId, kind: 'request',

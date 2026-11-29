@@ -36,9 +36,10 @@ export async function uploadManualSftp(ssh: TransferTransport, target: ManualSft
         check(); current = name;
         const uploaded = await streamSftpUpload(sftp, { localPath: paths[index]!, directory: target.directory, name, check, touch: touch ?? (() => undefined) });
         check();
-        // Manual uploads never carry a pre-hash, so hash-mismatch cannot occur;
-        // the narrowing keeps the IPC contract closed.
-        const status = uploaded.status === 'hash-mismatch' ? 'unconfirmed' : uploaded.status;
+        // Manual uploads never carry a pre-hash or a dispatch claim, so
+        // hash-mismatch and claim-rejected cannot occur; the narrowing keeps
+        // the IPC contract closed.
+        const status = uploaded.status === 'hash-mismatch' || uploaded.status === 'claim-rejected' ? 'unconfirmed' : uploaded.status;
         files.push({ name, status }); current = undefined;
         if (uploaded.status === 'unconfirmed') break;
       }

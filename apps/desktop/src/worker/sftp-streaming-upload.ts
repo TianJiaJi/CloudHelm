@@ -11,7 +11,7 @@ import type { SFTPWrapper, Stats } from 'ssh2';
  *  before the rename — no artificial size ceiling. */
 
 export type StreamingUploadStatus =
-  | 'uploaded' | 'exists' | 'local-file-error' | 'permission-denied' | 'unconfirmed' | 'hash-mismatch';
+  | 'uploaded' | 'exists' | 'local-file-error' | 'permission-denied' | 'unconfirmed' | 'hash-mismatch' | 'claim-rejected';
 
 export interface StreamingUploadResult {
   status: StreamingUploadStatus;
@@ -100,6 +100,9 @@ export interface StreamSftpUploadOptions {
   touch: () => void;
   /** Optional pre-hash (approval-time); a streamed mismatch aborts before rename. */
   expectedSha256?: string;
+  /** Optional single-use dispatch claim, checked once right before the
+   * create-only rename; a false return aborts without touching the target. */
+  beforeCommit?: () => boolean;
 }
 
 /** Stream one local file into a remote directory. Never overwrites: the
@@ -129,6 +132,10 @@ export async function streamSftpUpload(sftp: SFTPWrapper, options: StreamSftpUpl
     if (await canonicalDirectory(sftp, directory, check) !== directory) throw new Error('上传目标目录已变化');
     if (await lstatRemote(sftp, destination)) return { status: 'exists', bytes: staged.bytes };
     // SFTP v3 rename is create-only. Never fall back to the overwrite extension.
+    // The optional claim is the single dispatch boundary: it is consumed only
+    // here, so consumption attests the one remote mutation.
+    check();
+    if (options.beforeCommit && !options.beforeCommit()) return { status: 'claim-rejected', bytes: staged.bytes, sha256: staged.sha256 };
     check();
     await done((cb) => sftp.rename(temporary, destination, cb));
     owned = false;

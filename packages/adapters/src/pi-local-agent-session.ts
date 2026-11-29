@@ -98,12 +98,19 @@ function builtinActionSubject(toolName: string, args: unknown): string {
 /** One embedded Pi subagent session: builtin whitelist, metered single-attempt
  * model requests, action mirrors and turn settlement. Remote channels and
  * credentials never enter this surface. */
+
+/** Canonical artifacts directory of a subagent agent root; the ledger-side
+ * push tool and the session must derive it from one place. */
+export function subagentArtifactsDirectory(directory: string): string {
+  return join(directory.replace(/[\\/]+$/u, ''), 'artifacts');
+}
+
 export async function createLocalAgentSession(options: LocalAgentSessionOptions): Promise<LocalAgentSession> {
   if (!/^[a-zA-Z0-9-]+$/u.test(options.agentId)) throw new Error('Invalid subagent id');
   if (!isAbsolute(options.directory)) throw new Error('Invalid subagent directory');
   const resolved = resolveSessionModel(options.profile);
   const workspaceDirectory = join(options.directory, 'workspace');
-  const artifactsDirectory = join(options.directory, 'artifacts');
+  const artifactsDirectory = subagentArtifactsDirectory(options.directory);
   await mkdir(options.directory, { recursive: true, mode: 0o700 });
   await mkdir(workspaceDirectory, { recursive: true, mode: 0o700 });
   await mkdir(artifactsDirectory, { recursive: true, mode: 0o700 });
