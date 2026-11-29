@@ -157,8 +157,20 @@ function registerIpc(): void {
   });
   registerMcpSettingsIpc(store);
   ipcMain.handle('cloudhelm:stop-subagent', (_event, taskId: string, id: string) => {
-    if (typeof taskId !== 'string' || typeof id !== 'string' || !state.runningSubagent(taskId, id)) return;
+    if (typeof taskId !== 'string' || typeof id !== 'string') return;
+    // v1.5 local agents carry the sa- prefix and route to the ledger kill
+    // path; legacy analysis runs keep the old stop channel until P9.
+    if (id.startsWith('sa-')) {
+      if (!state.subagentAgentLive(taskId, id)) return;
+      return runtime.call({ method: 'kill-subagent', taskId, agentId: id });
+    }
+    if (!state.runningSubagent(taskId, id)) return;
     return runtime.call({ method: 'stop-subagent', taskId, id });
+  });
+  ipcMain.handle('cloudhelm:answer-subagent', (_event, taskId: string, agentId: string, answer: string) => {
+    if (typeof taskId !== 'string' || typeof agentId !== 'string' || typeof answer !== 'string'
+      || !state.subagentAgentNeedsInput(taskId, agentId)) throw new Error('该子代理当前没有待回答的问题');
+    return runtime.call({ method: 'answer-subagent', taskId, answer: { agentId, answer } });
   });
   registerSkillImportIpc(() => window, store, () => publish({ type: 'skill-library-changed' }));
   ipcMain.handle('cloudhelm:list-skills', () => listSkills(store));

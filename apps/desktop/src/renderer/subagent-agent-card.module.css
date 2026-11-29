@@ -1,0 +1,34 @@
+.elapsed { flex: none; color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.kill { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; padding: 1px 7px; border-radius: 6px; color: var(--warning); font-size: 11px; }
+.kill:hover { background: var(--accentSoft); color: var(--text); }
+.killConfirm { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text); }
+.killConfirm > button { padding: 1px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--raised); color: var(--text); font-size: 11px; }
+.killConfirm > button:first-of-type { border-color: var(--warning); color: var(--warning); }
+.killConfirm > button:hover { background: var(--accentSoft); }
+.question { display: grid; gap: 6px; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--border); border-inline-start: 2px solid var(--warning); border-radius: 8px; background: var(--warningBg); font-size: 12px; }
+.questionText { margin: 0; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.options { display: flex; flex-wrap: wrap; gap: 6px; }
+.options > button, .answerForm > button { padding: 3px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--raised); color: var(--text); font-size: 11px; }
+.options > button:hover, .answerForm > button:hover { border-color: var(--border-strong); background: var(--accentSoft); }
+.answerForm { display: flex; gap: 6px; }
+.answerForm > input { flex: 1; min-width: 0; padding: 3px 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--panel); color: var(--text); font-size: 12px; }
+.receipt { display: grid; gap: 6px; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--raised) 55%, transparent); font-size: 12px; }
+.receipt h4 { margin: 2px 0 0; font-size: 10px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
+.receiptText { margin: 0; color: var(--text); line-height: 1.6; overflow-wrap: anywhere; }
+.artifacts { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 11px; }
+.artifacts > li { display: grid; gap: 1px 8px; color: var(--muted); }
+.artifactPath { color: var(--text); overflow-wrap: anywhere; }
+.push { color: var(--muted); overflow-wrap: anywhere; }
+.push[data-status='uploaded'] { color: var(--success); }
+.push[data-status='failed'], .push[data-status='denied'] { color: var(--warning); }
+.plainList { margin: 0; padding-left: 16px; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.plainList li { overflow-wrap: anywhere; }
+.conclusion > summary { cursor: pointer; color: var(--text); font-size: 11px; }
+.conclusion[open] > summary { margin-bottom: 4px; }
+.trail { margin: 4px 0 8px; padding: 0; list-style: none; display: grid; gap: 3px; }
+.trail > li { display: flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
+.trail > li > svg { flex: none; align-self: center; }
+.trail > li > small { flex: none; margin-left: auto; font-size: 10px; font-variant-numeric: tabular-nums; }
+.trail > li[data-error='true'] { color: var(--warning); }
+.error { margin: 4px 0 0; color: var(--warning); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.terminalNote { margin: 4px 0 0; color: var(--muted); font-size: 10px; }

@@ -24,7 +24,8 @@ import { recordVerificationReport } from './verification-records.js';
 import { rebuildRecordedVerification } from './rebuild-verification.js';
 import { verificationReason } from '../worker/verification-facts.js';
 import { createBudgetRequestHandler } from './request-budget-broker.js';
-import { SubagentRecords } from './subagent-records.js';
+import { SubagentProjection } from './subagent-projection.js';
+import { conversationDeletionKeys } from './conversation-deletion-keys.js';
 import { interruptRuntimeStreams, projectRuntimeStop } from './runtime-stop-recovery.js';
 import { TaskIntentStateSchema, isActiveTaskStatus, operationNeedsVerification, retainOperationResolution, type AppEvent, type AppSnapshot, type ClarificationRequest, type ModelChoice, type ModelProfileDraft, type TerminalViewState, type HostDraft, type HostView, type InputRequestView, type LocalScope, type ModelProviderSettings, type OperationView, type ReviewMode, type ReviewSelection, type ResumeReason, type TaskView } from '@cloudhelm/contracts';
 import { mergeTaskFact } from './task-fact-merge.js';
@@ -52,7 +53,7 @@ export class AppState {
   private readonly execution: NonNullable<AppSnapshot['execution']> = {};
   private readonly contextUsage: NonNullable<AppSnapshot['contextUsage']> = {};
   private readonly contextCompaction: NonNullable<AppSnapshot['contextCompaction']> = {};
-  private readonly subagents: SubagentRecords;
+  private readonly subagents: SubagentProjection;
   private readonly messages: AppSnapshot['messages'] = [];
   private readonly logBuffer = new Map<string, string>();
   private readonly redactors = new Map<string, OutputRedactor>();
@@ -86,7 +87,7 @@ export class AppState {
     this.recoveryDecisions = new RecoveryDecisionStore(store, this.operations, () => this.publish(), observeRecovery);
     for (const task of this.tasks.values()) this.execution[task.id] = { model: 'idle', stopping: false, canStop: false,
       remote: [...this.operations.values()].some((op) => op.taskId === task.id && op.status === 'unknown' && !op.reconciledAt) ? 'unknown' : 'idle' };
-    this.subagents = new SubagentRecords(store);
+    this.subagents = new SubagentProjection(store);
     this.messages.push(...store.list<AppSnapshot['messages'][number]>('messages').sort((a, b) => a.createdAt - b.createdAt));
     this.profile = store.get<ProfileRecord>('settings', 'model-profile') ?? { provider: 'vercel-ai-gateway', modelId: 'anthropic/claude-sonnet-4.5' };
     this.requestBudgets = new RequestBudgetAuthority(store, { task: (id) => this.getTask(id),
@@ -146,7 +147,7 @@ export class AppState {
       queuedInputs: this.inputStore.snapshot(), agentActivity: this.agentActivity.snapshot(),
       reasoningProgress: { ...this.reasoningProgress }, textProgress: { ...this.textProgress }, execution: { ...this.execution }, contextUsage: { ...this.contextUsage }, contextCompaction: { ...this.contextCompaction },
       hostRiskBindings: this.hostRiskBindings(), hosts: [...this.hosts.values()], terminals: [...this.terminals.values()], conversations: [...this.tasks.values()], operations: [...this.operations.values()],
-      clarifications: [...this.clarifications.values()], subagents: this.subagents.snapshot(),
+      clarifications: [...this.clarifications.values()], ...this.subagents.snapshot(),
       approvals: [...this.approvals.values()], inputs: [...this.inputs.values()], messages: [...this.messages],
       profile: { ...this.profile, hasKey: secretConfigured(this.store, this.modelSecretId(this.profile.provider))
         || secretConfigured(this.store, this.legacyModelSecretId(this.profile)),
@@ -238,21 +239,11 @@ export class AppState {
   deleteTask(id: string): void {
     const task = this.assertDeletable(id);
     if (task.session && task.session.version !== 1) throw new Error('Invalid conversation session version');
-    const logKeys = new Set<string>();
-    for (const operation of this.operations.values()) {
-      if (operation.taskId !== id) continue;
-      logKeys.add(`operation:${operation.id}`);
-      if (operation.logRef) logKeys.add(operation.logRef);
-    }
-    for (const terminal of this.terminals.values()) if (terminal.taskId === id) logKeys.add(terminal.id);
-    for (const operation of this.operations.values()) if (operation.taskId !== id && operation.logRef) logKeys.delete(operation.logRef);
-    for (const terminal of this.terminals.values()) if (terminal.taskId !== id) logKeys.delete(terminal.id);
-    const referenceIds = new Set<string>(), sharedReferences = new Set<string>();
-    for (const message of this.messages) for (const part of message.document?.parts ?? []) {
-      if (part.type === 'reference') (message.taskId === id ? referenceIds : sharedReferences).add(part.reference.id);
-    }
+    const { logKeys, referenceIds } = conversationDeletionKeys(id, [...this.operations.values()],
+      [...this.terminals.values()], this.messages);
+    const droppedLogKeys = new Set(logKeys);
     this.flushLogs();
-    this.store.commitConversationDeletion(id, [...referenceIds].filter((key) => !sharedReferences.has(key)), [...logKeys], task.session?.id);
+    this.store.commitConversationDeletion(id, referenceIds, logKeys, task.session?.id);
     // No projection or input-ledger mutation is allowed before the transaction commits.
     this.inputStore.forgetTask(id);
     this.agentActivity.remove(id);
@@ -261,7 +252,7 @@ export class AppState {
     this.tasks.delete(id);
     this.deletedTasks.add(id);
     for (const [key, operation] of [...this.operations]) if (operation.taskId === id) {
-      if (operation.logRef && logKeys.has(operation.logRef)) this.deletedTerminals.add(operation.logRef);
+      if (operation.logRef && droppedLogKeys.has(operation.logRef)) this.deletedTerminals.add(operation.logRef);
       this.operations.delete(key);
     }
     for (const [key, approval] of [...this.approvals]) if (approval.taskId === id) this.approvals.delete(key);
@@ -593,7 +584,9 @@ export class AppState {
     if (!this.acceptsEvent(event)) return;
     switch (event.type) {
       case 'subagent-run':
-        if (event.value.taskId !== event.taskId || !this.tasks.has(event.taskId) || !this.subagents.record(event.value)) return;
+      case 'subagent-agent':
+      case 'subagent-action':
+        if (!this.tasks.has(event.taskId) || !this.subagents.record(event)) return;
         break;
       case 'agent-lifecycle':
         if (!this.tasks.has(event.taskId) || !this.agentActivity.accept(event.taskId, event.value)) return;
@@ -761,6 +754,10 @@ export class AppState {
   }
 
   runningSubagent(taskId: string, id: string): boolean { return this.subagents.canStop(taskId, id); }
+
+  subagentAgentLive(taskId: string, agentId: string): boolean { return this.subagents.agentLive(taskId, agentId); }
+
+  subagentAgentNeedsInput(taskId: string, agentId: string): boolean { return this.subagents.agentNeedsInput(taskId, agentId); }
 
   runtimeStopped(): void {
     this.subagents.interrupt();

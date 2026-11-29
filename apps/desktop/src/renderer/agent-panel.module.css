@@ -67,6 +67,7 @@
 .liveStatus { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--muted); font-size: 12px; }
 .activityPulse { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--info); flex: none; animation: pulse 1.7s ease-in-out infinite; }
 .turnProcess { margin: 2px 0 10px; color: var(--muted); font-size: 12px; }
+.turnProcess[data-subagent-state='ended'] { opacity: .68; }
 .turnProcess > summary { display: flex; width: fit-content; max-width: 100%; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 28px; padding: 2px 7px 2px 3px; border-radius: 7px; cursor: pointer; list-style: none; overflow-wrap: anywhere; }
 .turnProcess > summary::-webkit-details-marker { display: none; }
 .turnProcess > summary > svg { flex: none; transition: transform .14s ease; }

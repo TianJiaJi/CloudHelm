@@ -463,6 +463,9 @@ export type {
 export interface AppSnapshot {
   subagents?: import('./subagent.js').SubagentView[];
   subagentAgents?: import('./subagent-agent.js').SubagentAgentRecord[];
+  /** Latest mirrored subagent actions per agent (ring, capped); complete
+   * originals stay only in the per-agent session.jsonl (replayable). */
+  subagentActions?: Record<string, import('./subagent-agent.js').SubagentActionEvent[]>;
   hostRiskBindings?: import('./host-risk.js').HostRiskBindingView[];
   agentActivity?: Record<string, import('./agent-lifecycle.js').AgentActivityView>;
   queuedInputs?: import('./conversation-input.js').ConversationInputView[];
@@ -571,6 +574,7 @@ export interface DesktopAPI {
   closeManualFile(id: string): Promise<void>;
   changeManualFile(input: import('./manual-file.js').ManualFileRequest): Promise<boolean>;
   stopSubagent(taskId: string, id: string): Promise<void>;
+  answerSubagent(taskId: string, agentId: string, answer: string): Promise<void>;
   previewMcpConfig(text: string): Promise<import('./mcp.js').McpConnectorDraft[]>;
   listMcpConnectors(): Promise<import('./mcp.js').McpConnectorView[]>;
   updateMcpSettings(action: import('./mcp.js').McpSettingsAction): Promise<import('./mcp.js').McpConnectorView[]>;

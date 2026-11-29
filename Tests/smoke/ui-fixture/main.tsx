@@ -50,6 +50,7 @@ const api: DesktopAPI = {
   readSkill: async (input) => ({ ...input, description: '技能说明', enabled: true, body: '技能正文' }),
   writeSkill: async (input) => { calls.push({ kind: 'write-skill', input }); },
   stopSubagent: async (taskId, id) => { calls.push({ kind: 'stop-subagent', taskId, id }); },
+  answerSubagent: async (taskId, agentId, answer) => { calls.push({ kind: 'answer-subagent', taskId, agentId, answer }); },
   listSkills: async () => [{ id: 'change-safety', version: 1, digest: 'f'.repeat(64), description: '远程变更操作的安全纪律', enabled: skillEnabled },
     ...(publishedFixtureSkill ? [{ id: skillDraft.id, version: 1, digest: skillDraft.digest, description: skillDraft.description, enabled: true, source: 'agent' as const }] : [])],
   listSkillDrafts: async () => draftDecided ? [] : [skillDraft],
