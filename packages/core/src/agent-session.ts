@@ -52,7 +52,7 @@ export interface SessionUsage {
 }
 /** Final wire payload capture for the opt-in local debug replay; secrets are redacted at write time. */
 export interface ModelPayloadCapture {
-  purpose: 'conversation' | 'compaction';
+  purpose: 'conversation' | 'compaction' | 'subagent';
   transport?: string;
   payload: string;
   truncated: boolean;
@@ -91,7 +91,7 @@ export interface SessionOptions {
   /** Backend policy/control revision; a change invalidates pending HTTP retries. */
   requestGeneration?(): string;
   /** HTTP fetch or conservative opaque-route reservation; rejection sends nothing. */
-  beforeRequest(purpose: 'conversation' | 'compaction', profile: SessionProfile,
+  beforeRequest(purpose: 'conversation' | 'compaction' | 'subagent', profile: SessionProfile,
     attempt: ModelRequestAttempt, signal?: AbortSignal): void | Promise<void>;
   event(event: SessionEvent): void;
 }

@@ -454,9 +454,15 @@ export interface ExecutionView {
 export { sharesHostRiskDomain, type HostRiskBindingView } from './host-risk.js';
 
 export type { SubagentView } from './subagent.js';
+export type {
+  SubagentAgentKind, SubagentAgentRecord, SubagentAgentStatus, SubagentActionEvent, SubagentAnswerPayload,
+  SubagentArtifactPushResult, SubagentPendingQuestion, SubagentPrepareReceipt, SubagentReceipt, SubagentReceiptArtifact,
+  SubagentResearchReceipt, DelegateStatusResult, DelegateWaitResult
+} from './subagent-agent.js';
 
 export interface AppSnapshot {
   subagents?: import('./subagent.js').SubagentView[];
+  subagentAgents?: import('./subagent-agent.js').SubagentAgentRecord[];
   hostRiskBindings?: import('./host-risk.js').HostRiskBindingView[];
   agentActivity?: Record<string, import('./agent-lifecycle.js').AgentActivityView>;
   queuedInputs?: import('./conversation-input.js').ConversationInputView[];
@@ -511,6 +517,8 @@ export type AppEvent =
   | { type: 'skill-draft-proposed'; taskId: string; draft: import('./skills.js').SkillDraftInput }
   | { type: 'skill-library-changed' }
   | { type: 'subagent-run'; taskId: string; value: import('./subagent.js').SubagentView }
+  | { type: 'subagent-agent'; taskId: string; value: import('./subagent-agent.js').SubagentAgentRecord }
+  | { type: 'subagent-action'; taskId: string; value: import('./subagent-agent.js').SubagentActionEvent }
   | { type: 'agent-lifecycle'; taskId: string; value: import('./agent-lifecycle.js').AgentLifecycleObservation }
   | { type: 'terminal-cwd'; terminalId: string; directory: string; updatedAt: number }
   | { type: 'host-capability-observed'; value: HostCapabilityProfile }
@@ -533,7 +541,7 @@ export type AppEvent =
   | { type: 'terminal-replaced'; previousTerminalId: string; terminalId: string }
   | ({ type: 'task-message' } & ConversationMessage)
   | { type: 'context-compaction'; taskId: string; status: 'running' | 'complete' | 'failed' }
-  | { type: 'model-request'; purpose?: 'conversation' | 'compaction'; roundId?: string; logicalRequestId?: string; attempt?: number;
+  | { type: 'model-request'; purpose?: 'conversation' | 'compaction' | 'subagent'; roundId?: string; logicalRequestId?: string; attempt?: number;
       transport?: 'http' | 'opaque'; taskId: string; model: ModelChoice; request: number; createdAt: number }
   | { type: 'work-progress'; taskId: string; plan: PlanStep[] }
   | { type: 'work-report'; taskId: string; report?: VerificationReport }

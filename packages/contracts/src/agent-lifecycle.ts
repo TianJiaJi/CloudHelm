@@ -13,7 +13,7 @@ export interface ToolObservation {
   startedAt: number; observedAt: number; updates: number; durationMs?: number;
 }
 export interface RequestObservation {
-  kind: 'request'; logicalRequestId: string; attempt: number; purpose: 'conversation' | 'compaction' | 'summary' | 'review';
+  kind: 'request'; logicalRequestId: string; attempt: number; purpose: 'conversation' | 'compaction' | 'subagent' | 'summary' | 'review';
   provider: string; modelId: string; status: 'running' | 'complete' | 'failed' | 'aborted' | 'unknown';
   startedAt: number; observedAt: number; durationMs?: number;
   tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number; source: 'provider' };
@@ -37,7 +37,7 @@ const schema = Type.Union([
     parentCallId: Type.Optional(id), parentToolCallId: Type.Optional(id), updates: counter,
     status: status('running', 'complete', 'failed', 'interrupted'), ...timing }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal('request'), logicalRequestId: id, attempt: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
-    purpose: status('conversation', 'compaction', 'summary', 'review'), provider: label, modelId: label,
+    purpose: status('conversation', 'compaction', 'subagent', 'summary', 'review'), provider: label, modelId: label,
     status: status('running', 'complete', 'failed', 'aborted', 'unknown'), ...timing,
     tokens: Type.Optional(Type.Object({ input: counter, output: counter, cacheRead: counter, cacheWrite: counter, source: Type.Literal('provider') }, { additionalProperties: false })),
     cost: Type.Optional(Type.Union([

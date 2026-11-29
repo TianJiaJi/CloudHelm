@@ -45,6 +45,12 @@ export type RuntimeCall =
   | { method: 'set-conversation-model'; taskId: string; profile: RuntimeProfile }
   | { method: 'stop-operation'; taskId: string }
   | { method: 'stop-subagent'; taskId: string; id: string }
+  | { method: 'spawn-subagent'; taskId: string; briefing: string; targetHostId: string; kind: import('./subagent-agent.js').SubagentAgentKind }
+  | { method: 'send-subagent'; taskId: string; agentId: string; message: string }
+  | { method: 'kill-subagent'; taskId: string; agentId: string }
+  | { method: 'wait-subagent'; taskId: string; agentId: string; timeoutSeconds?: number }
+  | { method: 'status-subagent'; taskId: string; agentId: string }
+  | { method: 'answer-subagent'; taskId: string; answer: import('./subagent-agent.js').SubagentAnswerPayload }
   | { method: 'has-task'; taskId: string }
   | { method: 'update-host-safety'; hostId: string; mode: ReviewMode; protectedReadPaths: string[]; protectedWritePaths: string[]; revision: number;
       /** Present only when this update carries a pre-authorization scope change: the full new scope, or null to clear it. */
@@ -78,7 +84,7 @@ export interface LogPage { text: string; nextCursor: number; more: boolean }
  * Never rendered, persisted to the app store, or forwarded to the renderer. */
 export interface ModelPayloadRecord {
   taskId: string;
-  purpose: 'conversation' | 'compaction';
+  purpose: 'conversation' | 'compaction' | 'subagent';
   transport?: string;
   payload: string;
   truncated: boolean;

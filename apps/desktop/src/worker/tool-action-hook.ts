@@ -3,12 +3,10 @@ import type { ActionRecorder } from '@cloudhelm/application';
 import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-export interface JobEventNotification {
-  jobId: string;
-  event: 'finished';
-  exitCode: number | null;
-  durationMs: number;
-}
+export type JobEventNotification =
+  | { jobId: string; event: 'finished'; exitCode: number | null; durationMs: number }
+  | { agentId: string; event: 'subagent finished' }
+  | { agentId: string; event: 'subagent needs input' };
 
 /** Append-only JSONL sink; I/O errors never propagate to the recorded action. */
 export function createJsonlSink(path: string, onIoError?: (error: unknown) => void): ActionEventSink {

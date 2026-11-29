@@ -4,7 +4,7 @@ export const SUMMARY_REQUEST_LIMIT = 32;
 export const REVIEW_REQUEST_LIMIT = 3;
 export const MAX_HTTP_ATTEMPTS = 3;
 
-export type RequestPurpose = 'conversation' | 'compaction' | 'summary' | 'review';
+export type RequestPurpose = 'conversation' | 'compaction' | 'subagent' | 'summary' | 'review';
 export interface ModelRequestAttempt {
   /** One logical model request; HTTP retries retain this ID and increase attempt. */
   logicalRequestId: string;
@@ -125,7 +125,7 @@ export function assertModelRequestAttempt(value: unknown): asserts value is Mode
   exactFields(request, ['logicalRequestId', 'purpose', 'attempt', 'transport']);
   id(request.logicalRequestId); counter(request.attempt);
   if ((request.attempt as number) < 1 || (request.attempt as number) > MAX_HTTP_ATTEMPTS
-    || typeof request.purpose !== 'string' || !['conversation', 'compaction', 'summary', 'review'].includes(request.purpose)
+    || typeof request.purpose !== 'string' || !['conversation', 'compaction', 'subagent', 'summary', 'review'].includes(request.purpose)
     || (request.transport !== 'http' && request.transport !== 'opaque') || (request.transport === 'opaque' && request.attempt !== 1)) invalid();
 }
 export function requestAttemptKey(request: ModelRequestAttempt): string {
