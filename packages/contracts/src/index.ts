@@ -9,6 +9,8 @@ export * from './conversation-input.js';
 import type { ExecutionJobView } from './execution-job.js';
 export * from './request-budget-runtime.js';
 export * from './host-settings.js';
+export * from './manual-sftp.js';
+export * from './debug-diagnostics.js';
 import { SshConnectionSettingsSchema, type HostCredentialsPatch } from './host-settings.js';
 
 export const HostDraftSchema = Type.Object({
@@ -25,13 +27,15 @@ export const HostDraftSchema = Type.Object({
 });
 
 export type HostDraft = Static<typeof HostDraftSchema>;
-export interface HostConnectionTestInput { host: HostDraft; editingHostId?: string; secret?: string; credentials?: HostCredentialsPatch; trustRequestId?: string }
+export interface HostConnectionTestInput {
+  host: Pick<HostDraft, 'address' | 'port' | 'jumpHostId' | 'connection'>;
+  editingHostId?: string; proxyPassword?: string | null;
+}
 export type HostTestFailure = 'auth' | 'credentials' | 'agent' | 'key-file' | 'timeout' | 'network' | 'interactive' | 'unknown';
 export type HostConnectionTestResult =
-  | { status: 'success'; latencyMs: number }
+  | { status: 'success'; latencyMs: number; hostKey: 'unknown' | 'matched' | 'changed' }
   | { status: 'failed'; code: HostTestFailure; stage: 'host' | 'jump' }
-  | { status: 'trust-required'; requestId: string; stage: 'host' | 'jump'; address: string; port: number;
-    fingerprint: string; expectedFingerprint?: string; expiresAt: number };
+  | { status: 'jump-not-trusted'; changed: boolean };
 export type ReviewMode = 'ask' | 'ai-review' | 'permissive' | 'preauthorized';
 export type ReviewSelection = { kind: 'current' } | { kind: 'jev' } | { kind: 'model'; provider: string; modelId: string };
 export interface ClarificationQuestion {
@@ -542,6 +546,7 @@ export type DebugReplayAction = 'status' | 'enable' | 'disable' | 'read' | 'clea
 export interface DebugReplayView { enabled: boolean; file: string; error?: string; text?: string }
 
 export interface DesktopAPI {
+  debugDiagnostics(action: import('./debug-diagnostics.js').DebugDiagnosticsAction): Promise<import('./debug-diagnostics.js').DebugDiagnosticsView>;
   debugReplay(action: DebugReplayAction): Promise<DebugReplayView>;
   openReferenceDraft(scope: import('./message-content.js').ReferenceDraftScope): Promise<string>;
   claimDraftReferences(draftId: string, referenceIds: string[]): Promise<void>;
@@ -615,6 +620,7 @@ export interface DesktopAPI {
   /** Re-project a settled automatic report from existing records only; no SSH/model execution. */
   rebuildVerificationReport(taskId: string): Promise<void>;
   extendRequestBudget(input: import('./request-budget.js').ExtendRequestBudget): Promise<import('./request-budget.js').BudgetExtensionResult>;
+  uploadRemote(request: import('./manual-sftp.js').ManualSftpUploadRequest): Promise<import('./manual-sftp.js').ManualSftpUploadResult>;
   listRemote(hostId: string, path: string): Promise<Array<{ name: string; isDirectory: boolean; size: number }>>;
   readTerminalLog(terminalId: string): Promise<string>;
   readOperationLog?(taskId: string, operationId: string, cursor: number): Promise<import('./operation-log.js').OperationLogPage>;

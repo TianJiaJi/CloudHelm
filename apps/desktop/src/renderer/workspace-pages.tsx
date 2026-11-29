@@ -5,7 +5,7 @@ import { PrivilegeFeedback } from './privilege-feedback.js';
 import { VerificationChecks } from './verification-checks.js';
 import { VerificationFactsCard, VerificationHistory } from './verification-facts-card.js';
 import { ReasoningContent } from './reasoning-content.js';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { OperationView, TaskView } from '@cloudhelm/contracts';
 import { capture, Icon, statusLabel } from './ui-helpers.js';
 import { useUi } from './store.js';
@@ -15,73 +15,6 @@ import { copyEntries, copyText } from './clipboard.js';
 import { openContextMenu, type ContextMenuEntry } from './context-menu.js';
 import { Card, Button, Pill } from './ui/index.js';
 import styles from './ui.module.css';
-
-export function FilesPage({ hostId, host, report }: { hostId: string; host: string; report(error: string): void }): React.JSX.Element {
-  const settings = useUi((state) => state.snapshot?.hosts.find((item) => item.id === hostId)?.connection);
-  const visible = useUi((state) => state.activeTabId === `files:${hostId}`);
-  const cwd = useUi((state) => Object.values(state.terminals).filter((terminal) => terminal.hostId === hostId && !terminal.taskId && terminal.state === 'human' && terminal.cwd)
-    .sort((a, b) => (b.cwdUpdatedAt ?? 0) - (a.cwdUpdatedAt ?? 0))[0]?.cwd);
-  const configured = settings?.session?.directory?.replace(/^~(?=\/|$)/u, '.') || '.';
-  const initial = settings?.files?.followCwd !== false && cwd ? cwd : configured;
-  const [path, setPath] = useState(initial);
-  const [draft, setDraft] = useState(initial);
-  const [refresh, setRefresh] = useState(0);
-  const [watchFailed, setWatchFailed] = useState(false);
-  const watch = settings?.files?.watch !== false;
-  const follow = settings?.files?.followCwd !== false;
-  useEffect(() => { if (follow && cwd) { setPath(cwd); setDraft(cwd); } }, [cwd, follow]);
-  const [files, setFiles] = useState<Array<{ name: string; isDirectory: boolean; size: number }>>([]);
-  const [loading, setLoading] = useState(false);
-  useEffect(() => {
-    if (!visible) return;
-    let active = true, busy = false;
-    let timer: ReturnType<typeof setInterval> | undefined;
-    setFiles([]); setWatchFailed(false);
-    const load = async (initialLoad: boolean) => {
-      if (busy || !active) return;
-      busy = true; if (initialLoad) setLoading(true);
-      try { const items = await window.cloudhelm.listRemote(hostId, path); if (active) setFiles(items); }
-      catch (error: unknown) {
-        if (active) { setWatchFailed(true); if (timer) clearInterval(timer); report(String(error)); }
-      } finally { busy = false; if (active) setLoading(false); }
-    };
-    void load(true);
-    if (watch) timer = setInterval(() => { if (document.visibilityState === 'visible') void load(false); }, 5000);
-    return () => { active = false; if (timer) clearInterval(timer); };
-  }, [hostId, path, report, refresh, watch, visible]);
-  function navigate(next: string): void { setPath(next); setDraft(next); }
-  const remotePath = (name: string): string => `${path.replace(/\/$/u, '')}/${name}`;
-  /** Read-only file listing: menus copy paths or descend, never modify the host. */
-  function fileMenuEntries(file: { name: string; isDirectory: boolean }): ContextMenuEntry[] {
-    const full = remotePath(file.name);
-    const entries: ContextMenuEntry[] = [...copyEntries('复制完整路径', full),
-      { id: 'copy-name', label: '复制文件名', icon: 'copy', run: () => void copyText(file.name) }];
-    if (file.isDirectory) entries.push({ id: 'd1', separator: true },
-      { id: 'open', label: '进入目录', icon: 'folder', run: () => navigate(full) });
-    return entries;
-  }
-  return <section className={styles.filesPage}
-    onContextMenu={(event) => openContextMenu(event, [
-      { id: 'copy-path', label: '复制当前路径', icon: 'copy', run: () => void copyText(path) },
-      { id: 'up', label: '上一级', icon: 'arrow', disabled: path === '/', run: () => navigate(path === '/' ? '/' : `${path.replace(/\/$/u, '')}/..`) }
-    ], '文件页操作')}>
-    <div className={styles.pageHead}><div><small>{host}</small><h2>远程文件</h2></div><Pill>只读 SFTP</Pill></div>
-    <form className={styles.pathRow} onSubmit={(event) => { event.preventDefault(); navigate(draft); }}>
-      <Button title="上一级" onClick={() => navigate(path === '/' ? '/' : `${path.replace(/\/$/u, '')}/..`)}><Icon name="arrow" /></Button>
-      <input aria-label="远程目录" value={draft} onChange={(event) => setDraft(event.target.value)} /><Button type="submit">前往</Button>
-      <Button disabled={loading} onClick={() => setRefresh((value) => value + 1)}>刷新</Button>
-    </form>
-    <p className={styles.note}>只读目录浏览 · {watchFailed ? '自动刷新已停止，请手动重试' : watch ? '可见时每 5 秒刷新' : '自动刷新已关闭'} · {follow ? '跟随人工终端目录' : '目录跟随已关闭'}。需要修改文件时，可在 AI 助手中说明，变更将经过审核。</p>
-    <div className={styles.fileTable}><div className={styles.fileHeader}><span>名称</span><span>大小</span></div>
-      {loading ? <p>正在读取目录…</p> : files.length ? [...files].sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name)).map((file) =>
-        <button className={styles.fileRow} key={file.name} disabled={!file.isDirectory}
-          onContextMenu={(event) => openContextMenu(event, fileMenuEntries(file), `${file.name} 文件操作`)}
-          onClick={() => navigate(`${path.replace(/\/$/u, '')}/${file.name}`)}>
-          <span><Icon name={file.isDirectory ? 'folder' : 'file'} />{file.name}</span><small>{file.isDirectory ? '文件夹' : new Intl.NumberFormat('zh-CN').format(file.size) + ' B'}</small>
-        </button>) : <p>这个目录是空的。</p>}
-    </div>
-  </section>;
-}
 
 export function OperationCard({ operation, report }: { operation: OperationView; report(error: string): void }): React.JSX.Element {
   const terminal = useUi((state) => operation.logRef ? state.terminals[operation.logRef] : undefined);

@@ -29,21 +29,28 @@ export function SecretField({ props, field, label, required = false }: {
 export function GeneralFields(props: HostEditorFields): React.JSX.Element {
   const { draft, update } = props;
   return <>
-    <h3>主机信息</h3><p>连接名称与分组只用于整理；不会改变 AI 的授权范围。</p>
-    <div className={styles.grid}>
-      <label>名称<input required autoFocus maxLength={80} value={draft.label} onChange={(event) => update({ label: event.target.value })} placeholder="例如：生产服务器" /></label>
-      <label>分组<input maxLength={80} list="host-groups" value={draft.group ?? ''} onChange={(event) => update({ group: event.target.value || undefined })} placeholder="未分组" /></label>
-      <datalist id="host-groups">{[...new Set(props.hosts.filter((host) => !host.archived).map((host) => host.group).filter(Boolean))].map((group) => <option key={group} value={group} />)}</datalist>
-      <label className={styles.wide}>服务器地址<input required maxLength={255} pattern={'[^\\s]+'} value={draft.address} onChange={(event) => update({ address: event.target.value })} placeholder="192.0.2.10 或 example.com" /></label>
-      <label>端口<NumberInput required min={1} max={65535} value={draft.port} onValueChange={(value) => update({ port: value })} /></label>
-      <label>账户<input required maxLength={128} value={draft.username} onChange={(event) => update({ username: event.target.value })} placeholder="ubuntu" /></label>
+    <h3>服务器</h3>
+    <div className={styles.endpoint}>
+      <label>服务器地址<input data-probe-field required autoFocus maxLength={255} pattern={'[^\\s]+'} value={draft.address} onChange={(event) => update({ address: event.target.value })} placeholder="192.0.2.10 或 example.com" /></label>
+      <label>端口<NumberInput data-probe-field required min={1} max={65535} value={draft.port} onValueChange={(value) => update({ port: value })} /></label>
     </div>
-    <label>跳板机<select value={draft.jumpHostId ?? ''} onChange={(event) => update({ jumpHostId: event.target.value || undefined })}>
-      <option value="">直连（不使用跳板机）</option>{props.hosts.filter((host) => !host.archived && !host.jumpHostId && host.id !== props.editing?.id && host.auth !== 'agent')
-        .map((host) => <option key={host.id} value={host.id}>{host.label}</option>)}
-    </select></label>
-    <small>只支持单级跳板。启用代理时优先使用代理，不连接跳板机。</small>
-    <label>备注<textarea rows={4} maxLength={4096} value={draft.notes ?? ''} onChange={(event) => update({ notes: event.target.value || undefined })} placeholder="用途、维护说明等；请勿填写凭据" /></label>
+    <div className={styles.grid}>
+      <label>账户<input required pattern={'[^\\s]+'} maxLength={128} value={draft.username} onChange={(event) => update({ username: event.target.value })} placeholder="ubuntu" /></label>
+      <label>名称<input maxLength={80} value={draft.label} onChange={(event) => update({ label: event.target.value })} placeholder="默认使用服务器地址" /></label>
+    </div>
+    <details className={styles.disclosure}>
+      <summary>分组、备注和跳板机</summary>
+      <div className={styles.disclosureBody}>
+        <label>分组<input maxLength={80} list="host-groups" value={draft.group ?? ''} onChange={(event) => update({ group: event.target.value || undefined })} placeholder="未分组" /></label>
+        <datalist id="host-groups">{[...new Set(props.hosts.filter((host) => !host.archived).map((host) => host.group).filter(Boolean))].map((group) => <option key={group} value={group} />)}</datalist>
+        <label>跳板机<select value={draft.jumpHostId ?? ''} onChange={(event) => update({ jumpHostId: event.target.value || undefined })}>
+          <option value="">直连（不使用跳板机）</option>{props.hosts.filter((host) => !host.archived && !host.jumpHostId && host.id !== props.editing?.id && host.auth !== 'agent')
+            .map((host) => <option key={host.id} value={host.id}>{host.label}</option>)}
+        </select></label>
+        <small>启用代理时使用代理，不连接跳板机。</small>
+        <label>备注<textarea rows={3} maxLength={4096} value={draft.notes ?? ''} onChange={(event) => update({ notes: event.target.value || undefined })} placeholder="用途、维护说明等；请勿填写凭据" /></label>
+      </div>
+    </details>
   </>;
 }
 
@@ -56,7 +63,7 @@ export function AuthenticationFields(props: HostEditorFields): React.JSX.Element
     const next = [...order]; [next[index], next[index + direction]] = [next[index + direction]!, next[index]!]; change(props, { authOrder: next });
   };
   return <>
-    <h3>SSH 身份验证</h3><p>先协商服务器支持的方式，再使用相应用途的凭据。不会因选择了密码模式就提前索取密码。</p>
+    <h3 className={styles.loginHeading}>登录</h3>
     {draft.auth === 'agent' && <p role="alert">旧 SSH Agent 配置已停用。请显式选择密码或私钥，旧凭据不会转换用途。</p>}
     <label>认证方式<select required value={draft.auth} onChange={(event) => {
       const auth = event.target.value as 'password' | 'private-key';
@@ -66,21 +73,28 @@ export function AuthenticationFields(props: HostEditorFields): React.JSX.Element
       {draft.auth === 'agent' && <option value="agent" disabled>已停用，请重新选择</option>}
       <option value="password">密码</option><option value="private-key">私钥</option>
     </select></label>
-    {draft.auth === 'password' && <label className={styles.check}><input type="checkbox" checked={keyEnabled} onChange={(event) => {
-      update({ privateKeyPath: event.target.checked ? draft.privateKeyPath : undefined,
-        connection: { ...c, authOrder: event.target.checked ? [...order, 'private-key'] : order.filter((method) => method !== 'private-key') } });
-    }} />同时配置私钥候选</label>}
     {keyEnabled && <>
       <label htmlFor="private-key-path">私钥路径</label><div className={styles.file}>
         <input id="private-key-path" required value={draft.privateKeyPath ?? ''} onChange={(event) => update({ privateKeyPath: event.target.value })} placeholder="选择私钥文件，或输入完整路径" />
         <Button size="compact" disabled={props.selectingKey} onClick={props.selectKey}>{props.selectingKey ? '选择中…' : '选择文件'}</Button>
       </div><SecretField props={props} field="passphrase" label="私钥口令（如有）" />
     </>}
-    <SecretField props={props} field="password" label={keyEnabled ? 'SSH 密码（后备认证）' : 'SSH 密码'} />
-    <h4>认证顺序</h4><ol className={styles.order}>{order.map((method, index) => <li key={method}>
-      <span>{index + 1}. {names[method]}</span><button type="button" aria-label={`上移${names[method]}`} disabled={index === 0} onClick={() => reorder(index, -1)}>↑</button>
-      <button type="button" aria-label={`下移${names[method]}`} disabled={index === order.length - 1} onClick={() => reorder(index, 1)}>↓</button>
-    </li>)}</ol><small>顺序是偏好，不是服务器能力声明。验证码只在绑定本次会话的私密弹窗中输入，不保存。</small>
+    {draft.auth === 'password' && <SecretField props={props} field="password" label="SSH 密码" />}
+    <details className={styles.disclosure}>
+      <summary>高级认证选项</summary>
+      <div className={styles.disclosureBody}>
+        {draft.auth === 'password' && <label className={styles.check}><input type="checkbox" checked={keyEnabled} onChange={(event) => {
+          update({ privateKeyPath: event.target.checked ? draft.privateKeyPath : undefined,
+            connection: { ...c, authOrder: event.target.checked ? [...order, 'private-key'] : order.filter((method) => method !== 'private-key') } });
+          if (!event.target.checked) props.credential('passphrase', undefined);
+        }} />同时尝试私钥</label>}
+        {draft.auth === 'private-key' && order.includes('password') && <SecretField props={props} field="password" label="SSH 密码（后备认证）" />}
+        <h4>认证顺序</h4><ol className={styles.order}>{order.map((method, index) => <li key={method}>
+          <span>{index + 1}. {names[method]}</span><button type="button" aria-label={`上移${names[method]}`} disabled={index === 0} onClick={() => reorder(index, -1)}>↑</button>
+          <button type="button" aria-label={`下移${names[method]}`} disabled={index === order.length - 1} onClick={() => reorder(index, 1)}>↓</button>
+        </li>)}</ol><small>验证码只在正式连接时按需输入，不保存。</small>
+      </div>
+    </details>
   </>;
 }
 
@@ -103,8 +117,8 @@ export function ProxyFields(props: HostEditorFields): React.JSX.Element {
       <label>代理协议<select value={proxy.protocol} onChange={(event) => update({ protocol: event.target.value as typeof proxy.protocol })}>
         <option value="socks5">SOCKS5</option><option value="http">HTTP CONNECT</option><option value="https">HTTPS CONNECT</option>
       </select></label>
-      <div className={styles.grid}><label>代理地址<input required value={proxy.address} maxLength={255} onChange={(event) => update({ address: event.target.value })} placeholder="仅地址，不含协议或密码" /></label>
-        <label>代理端口<NumberInput required min={1} max={65535} value={proxy.port} onValueChange={(value) => update({ port: value })} /></label></div>
+      <div className={styles.grid}><label>代理地址<input data-probe-field required value={proxy.address} maxLength={255} onChange={(event) => update({ address: event.target.value })} placeholder="仅地址，不含协议或密码" /></label>
+        <label>代理端口<NumberInput data-probe-field required min={1} max={65535} value={proxy.port} onValueChange={(value) => update({ port: value })} /></label></div>
       <label>代理用户名（可选）<input value={proxy.username ?? ''} maxLength={128} onChange={(event) => update({ username: event.target.value || undefined })} /></label>
       <SecretField props={props} field="proxyPassword" label="代理密码" />
     </fieldset><small>HTTP 和 SOCKS5 本身不加密代理认证；跨不可信网络请使用 HTTPS CONNECT 或可信隧道。HTTPS 会校验证书，不提供跳过验证开关。</small>

@@ -12,8 +12,8 @@ export interface RuntimeHost extends HostView {
 export function runtimeSshCredentials(host: RuntimeHost): import('./host-settings.js').HostCredentials {
   return host.credentials ?? (host.auth === 'password' ? { password: host.secret } : host.auth === 'private-key' ? { passphrase: host.secret } : {});
 }
-export type RuntimeHostTestResult = Exclude<HostConnectionTestResult, { status: 'trust-required' }>
-  | { status: 'trust-required'; stage: 'host' | 'jump'; fingerprint: string; expectedFingerprint?: string };
+export type RuntimeHostTestResult = HostConnectionTestResult;
+export interface ManualSftpTarget { hostId: string; loginAs: string; connectionId: string; directory: string }
 export interface RuntimeReviewProfile { selection: ReviewSelection; provider: string; modelId: string; baseUrl?: string; apiKey?: string; revision: number }
 export interface RuntimeProfile { provider: string; modelId: string; baseUrl?: string; contextWindow?: number; maxTokens?: number;
   apiKey: string; credentialRevision?: string; jevKey?: string; reviewer?: RuntimeReviewProfile }
@@ -51,6 +51,8 @@ export type RuntimeCall =
   | { method: 'stop-terminal'; terminalId: string }
   | { method: 'resize'; terminalId: string; cols: number; rows: number }
   | { method: 'list-remote'; hostId: string; path: string }
+  | { method: 'prepare-manual-sftp'; hostId: string; directory: string }
+  | { method: 'manual-sftp-upload'; target: ManualSftpTarget; paths: string[] }
   | { method: 'start-task'; intent?: string; document?: import('./message-content.js').MessageDocument; initialMessage?: string; thinkingLevel?: import('./index.js').ThinkingLevel; task: TaskView; hosts: RuntimeHost[]; profile: RuntimeProfile; priorOperations?: OperationView[]; priorInputs?: import('./conversation-input.js').StoredConversationInput[]; sessionDirectory: string; restored?: boolean }
   | { method: 'authorize-task'; taskId: string; hosts: RuntimeHost[]; localScopes: LocalScope[]; prepared?: PreparedContext & { text: string } }
   | { method: 'cancel-queued-input'; taskId: string; inputId: string }

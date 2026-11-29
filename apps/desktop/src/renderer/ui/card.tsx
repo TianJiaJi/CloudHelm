@@ -4,11 +4,11 @@ import styles from './primitives.module.css';
 type SurfaceTag = 'aside' | 'div' | 'main' | 'section';
 
 /** Floating rounded panel frame shared by both layout modes. */
-export function PanelSurface({ as = 'div', className, style, children }: {
-  as?: SurfaceTag; className?: string; style?: CSSProperties; children?: ReactNode;
+export function PanelSurface({ as = 'div', className, style, hidden, children }: {
+  as?: SurfaceTag; className?: string; style?: CSSProperties; hidden?: boolean; children?: ReactNode;
 }): React.JSX.Element {
   const Tag = as;
-  return <Tag className={className ? `${styles.panelSurface} ${className}` : styles.panelSurface} style={style}>{children}</Tag>;
+  return <Tag className={className ? `${styles.panelSurface} ${className}` : styles.panelSurface} style={style} hidden={hidden}>{children}</Tag>;
 }
 
 /** Bordered content card for stream and dialog content. */

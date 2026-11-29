@@ -24,6 +24,7 @@ import { FileOperationExecutor } from './file-operation-executor.js';
 import { ManualSessionAuthorization } from './manual-session-authorization.js';
 import { runtimeSshCredentials } from '@cloudhelm/contracts/runtime';
 import { testHostConnection } from './host-connection-test.js';
+import { prepareManualSftp, uploadManualSftp } from './manual-sftp.js';
 import { InputCommitClient } from './input-commit-client.js';
 import { OperationCommitClient } from './operation-commit-client.js';
 import { RequestBudgetClient } from './request-budget-client.js';
@@ -261,6 +262,12 @@ export class WorkerServer {
       }
       case 'resize': return this.terminal.resize(call.terminalId, call.cols, call.rows);
       case 'list-remote': return this.ssh.list(call.hostId, call.path);
+      case 'prepare-manual-sftp': {
+        const host = this.hosts.get(call.hostId);
+        if (!host) throw new Error('请先正式连接此 SSH 主机');
+        return prepareManualSftp(this.ssh, call.hostId, host.username, call.directory);
+      }
+      case 'manual-sftp-upload': return uploadManualSftp(this.ssh, call.target, call.paths);
       case 'start-task': {
         this.bindHostRiskDomains(call.hosts);
         if (!call.task.session || call.task.session.id !== call.task.id || !call.sessionDirectory) throw new Error('Native session binding required');

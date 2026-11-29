@@ -1,5 +1,6 @@
 /* global window, Buffer */
 import assert from 'node:assert/strict';
+import { openSshHistory } from './open-ssh-history.mjs';
 import console from 'node:console';
 import { access, mkdtemp } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -55,6 +56,7 @@ try {
     safeStorage.decryptString = () => { globalThis.__thinkingCredentialChecks++; throw new Error('Forbidden synthetic credential access'); };
   });
   assert.deepEqual(await second.page.evaluate(async () => (await window.cloudhelm.snapshot()).conversations.map((task) => task.id)), ['preference-fixture']);
+  await openSshHistory(second.page);
   await second.page.getByRole('button', { name: /Offline preference fixture/u }).click();
   await second.page.getByRole('button', { name: '思考强度，当前 关闭', exact: true }).click();
   await second.page.getByRole('menuitem', { name: '高', exact: true }).click();

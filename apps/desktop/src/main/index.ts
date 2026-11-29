@@ -3,6 +3,7 @@ import { acquireProfileLock } from './profile-instance.js';
 import { resumeConversationCleanup } from './conversation-cleanup.js';
 import { DiagnosticLogger, diagnosticSettings } from './diagnostic-logger.js';
 import { DebugReplay } from './debug-replay.js';
+import { DebugDiagnostics } from './debug-diagnostics.js';
 import { join } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -17,10 +18,11 @@ import { registerConversationIpc } from './conversation-ipc.js';
 import { HostConnectionAttempts } from './host-connection-attempts.js';
 import { RuntimeBridge } from './runtime-bridge.js';
 import { HostConnectionTester } from './host-connection-test.js';
+import { registerManualSftpIpc } from './manual-sftp-ipc.js';
 import { AppShutdown } from './app-shutdown.js';
 import { applicationTestWindowPolicy, silenceTestDialogs } from './test-window-policy.js';
-import { appearanceSettings, saveAppearanceSettings, windowBackgroundColor, layoutSettings, saveLayoutSettings } from './ui-settings.js';
-import { RequestBudgetError } from '@cloudhelm/core';
+import { appearanceSettings, saveAppearanceSettings, windowBackgroundColor, layoutSettings, saveLayoutSettings, windowTitleBarOverlay } from './ui-settings.js';
+import { RequestBudgetError, type DiagnosticEvent } from '@cloudhelm/core';
 
 const testWindow = (() => {
   try { return applicationTestWindowPolicy(process.env, app); }
@@ -61,6 +63,7 @@ function restoreLocalSelections(tokens: string[], scopes: LocalScope[]): void {
 }
 
 let debugReplay: DebugReplay | undefined;
+const debugDiagnostics = new DebugDiagnostics(process.env.CLOUDHELM_UNREVIEWED === '1' ? 'unreviewed-launch' : 'enforced');
 
 function publish(event: AppEvent): void {
   debugReplay?.event(event);
@@ -100,6 +103,11 @@ async function connectOnce(hostId: string, signal: AbortSignal): Promise<void> {
 }
 
 function registerIpc(): void {
+  ipcMain.handle('cloudhelm:debug-diagnostics', (event, action: Parameters<DesktopAPI['debugDiagnostics']>[0]) => {
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
+      throw new Error('无效的诊断接收方');
+    return debugDiagnostics.control(action);
+  });
   ipcMain.handle('cloudhelm:debug-replay', (event, action: Parameters<DesktopAPI['debugReplay']>[0]) => {
     if (!debugReplay || !window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
       throw new Error('无效的调试日志接收方');
@@ -118,6 +126,7 @@ function registerIpc(): void {
     state.saveSecret(`host:${hostId}`, secret);
   });
   registerHostSafetyIpc(state, runtime);
+  registerManualSftpIpc(() => window, state, runtime);
   ipcMain.handle('cloudhelm:save-profile', (_event, profile: Parameters<DesktopAPI['saveModelProfile']>[0]) => state.saveProfile(profile));
   ipcMain.handle('cloudhelm:save-review-settings', async (_event, settings: Parameters<DesktopAPI['saveReviewSettings']>[0]) => {
     state.saveReviewSettings(settings);
@@ -139,7 +148,10 @@ function registerIpc(): void {
   ipcMain.handle('cloudhelm:shortcuts', () => state.shortcuts());
   ipcMain.handle('cloudhelm:save-shortcuts', (_event, settings: Parameters<DesktopAPI['saveShortcuts']>[0]) => state.saveShortcuts(settings));
   ipcMain.handle('cloudhelm:appearance-settings', () => appearanceSettings(store));
-  ipcMain.handle('cloudhelm:save-appearance-settings', (_event, settings: Parameters<DesktopAPI['saveAppearanceSettings']>[0]) => saveAppearanceSettings(store, settings));
+  ipcMain.handle('cloudhelm:save-appearance-settings', (_event, settings: Parameters<DesktopAPI['saveAppearanceSettings']>[0]) => {
+    saveAppearanceSettings(store, settings);
+    updateWindowAppearance();
+  });
   // The renderer preload reads this synchronously before first paint to avoid a theme flash.
   ipcMain.on('cloudhelm:initial-appearance', (event) => { event.returnValue = appearanceSettings(store); });
   ipcMain.handle('cloudhelm:layout-settings', () => layoutSettings(store));
@@ -241,10 +253,20 @@ function macApplicationMenu(): Menu {
   ]);
 }
 
+function updateWindowAppearance(): void {
+  if (!window || window.isDestroyed()) return;
+  const light = !nativeTheme.shouldUseDarkColors;
+  window.setBackgroundColor(windowBackgroundColor(store, light));
+  if (process.platform !== 'darwin') window.setTitleBarOverlay(windowTitleBarOverlay(store, light));
+}
+
 function createWindow(): void {
   window = new BrowserWindow({
     width: 1440, height: 920, minWidth: 980, minHeight: 640,
     backgroundColor: windowBackgroundColor(store, !nativeTheme.shouldUseDarkColors), title: 'CloudHelm',
+    titleBarStyle: 'hidden',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 13, y: 13 } }
+      : { titleBarOverlay: windowTitleBarOverlay(store, !nativeTheme.shouldUseDarkColors) }),
     ...testWindow.options,
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false,
       ...(testWindow.hidden ? { backgroundThrottling: false } : {}) }
@@ -278,9 +300,11 @@ void app.whenReady().then(async () => {
   state = new AppState(store, publish, (operation) => debugReplay?.operation(operation));
   references = new ReferenceStore(store, state);
   const diagnostics = new DiagnosticLogger(diagnosticSettings(!!process.env.ELECTRON_RENDERER_URL, process.env, app.getPath('userData')));
-  diagnostics.write({ event: 'runtime.started', level: 'info' });
+  const logRuntime = (event: DiagnosticEvent): void => { diagnostics.write(event); debugDiagnostics.write(event); };
+  logRuntime({ event: 'runtime.started', level: 'info' });
   runtime = new RuntimeBridge((event) => {
     if (!state.acceptsEvent(event)) return;
+    if (event.type === 'host-status') debugDiagnostics.write({ event: `ssh.${event.status}`, level: 'info' });
     if (event.type === 'terminal-command') debugReplay?.terminalCommand(event);
     if (event.type === 'terminal-command' || event.type === 'terminal-data' || event.type === 'terminal-state') references.record(event);
     state.record(event);
@@ -289,7 +313,7 @@ void app.whenReady().then(async () => {
       && (event.type === 'approval-open' || event.type === 'input-open' || event.type === 'approval-reminder')) {
       new Notification({ title: 'CloudHelm', body: event.type === 'approval-reminder' ? '一项审批已超时，请尽快处理或续期。' : 'AI 需要你处理一项请求。' }).show();
     }
-  }, (taskId, operationId, cursor) => state.readOperationLog(taskId, operationId, cursor), () => { diagnostics.write({ event: 'runtime.stopped', level: 'error' }); state.runtimeStopped(); }, (event) => { diagnostics.write(event); debugReplay?.diagnostic(event); }, (record) => debugReplay?.modelPayload(record), (command) => state.requestBudget(command), (operation) => {
+  }, (taskId, operationId, cursor) => state.readOperationLog(taskId, operationId, cursor), () => { logRuntime({ event: 'runtime.stopped', level: 'error' }); state.runtimeStopped(); }, (event) => { logRuntime(event); debugReplay?.diagnostic(event); }, (record) => debugReplay?.modelPayload(record), (command) => state.requestBudget(command), (operation) => {
     state.commitOperation(operation);
     debugReplay?.operation(operation);
   }, (value) => {
@@ -306,6 +330,7 @@ void app.whenReady().then(async () => {
   registerIpc();
   windowsReady = true;
   createWindow();
+  nativeTheme.on('updated', updateWindowAppearance);
   void resumeConversationCleanup(store, join(app.getPath('userData'), 'pi-sessions')).then((pending) => {
     if (pending) console.warn(`CloudHelm: ${pending} local conversation cleanup(s) remain pending`);
   }).catch(() => console.warn('CloudHelm: local conversation cleanup retry deferred'));

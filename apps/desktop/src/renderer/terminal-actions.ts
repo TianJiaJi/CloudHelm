@@ -7,6 +7,7 @@ export interface TerminalActions {
   paste(text: string): void;
   selectAll(): void;
   clear(): void;
+  find(): void;
   focus(): void;
 }
 

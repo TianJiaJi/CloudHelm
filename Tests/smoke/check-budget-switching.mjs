@@ -1,5 +1,6 @@
 /* global window, structuredClone */
 import assert from 'node:assert/strict';
+import { openSshHistory } from './open-ssh-history.mjs';
 
 /** Regression: keyed budget and composer must never share a sibling key. */
 export async function checkBudgetSwitching(page, screenshot) {
@@ -22,6 +23,7 @@ export async function checkBudgetSwitching(page, screenshot) {
       window.fixture.budgetSwitchSnapshot = snapshot;
       window.fixture.inject({ type: 'snapshot', value: structuredClone(snapshot) });
     });
+    await openSshHistory(page);
     const panel = page.locator('aside[class*="agentPanel"]');
     for (const index of [0, 1, 2, 0, 2, 1, 0]) {
       await page.getByRole('button', { name: new RegExp(`统计切换回归${index}`, 'u') }).click();

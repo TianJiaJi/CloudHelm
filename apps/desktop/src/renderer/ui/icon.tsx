@@ -1,4 +1,4 @@
-export type IconName = 'terminal' | 'server' | 'chat' | 'plus' | 'close' | 'more' | 'settings' | 'shield' | 'folder' | 'file' | 'arrow' | 'attach' | 'pause' | 'play' | 'stop' | 'expand' | 'disconnect' | 'check' | 'chevron' | 'copy' | 'edit' | 'sparkles' | 'history' | 'plan' | 'brain';
+export type IconName = 'terminal' | 'server' | 'chat' | 'plus' | 'close' | 'more' | 'settings' | 'shield' | 'folder' | 'file' | 'arrow' | 'attach' | 'pause' | 'play' | 'stop' | 'expand' | 'disconnect' | 'check' | 'chevron' | 'copy' | 'edit' | 'sparkles' | 'history' | 'plan' | 'brain' | 'search';
 const paths: Record<IconName, string> = {
   terminal: 'm4 6 5 6-5 6m8 0h8', server: 'M4 4h16v6H4zM4 14h16v6H4zM7 7h.01M7 17h.01',
   chat: 'M20 15a3 3 0 0 1-3 3H8l-5 3V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3z',
@@ -14,6 +14,7 @@ const paths: Record<IconName, string> = {
   plan: 'M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1',
   brain: 'M12 4v16M12 5C8 1 4 5 5 8c-4 2-2 7 0 7-1 4 4 7 7 4M12 5c4-4 8 0 7 3 4 2 2 7 0 7 1 4-4 7-7 4M5 8l3 2M19 8l-3 2M5 15l3-2M19 15l-3-2',
   check: 'm5 12 4 4L19 6', chevron: 'm9 5 7 7-7 7',
+  search: 'M16 16l4 4M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z',
   copy: 'M9 9h12v12H9zM15 9V3H3v12h6', edit: 'm15 5 4 4M4 20l4-1L21 6l-4-4L4 15z'
 };
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }): React.JSX.Element {

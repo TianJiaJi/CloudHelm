@@ -29,10 +29,23 @@ let appearance = { mode: 'system' as 'system' | 'light' | 'dark' };
 // restores the persisted layout, mirroring what preload does in the real app.
 let layout = { mode: sessionStorage.getItem('fixture-layout') === 'agent' ? 'agent' as const : 'ssh' as const };
 
+let diagnosticsRecording = false;
+let securityTracing = false;
+let detailedReplay = false;
 const referenceBodies = new Map<string, ReferenceBody>();
 const api: DesktopAPI = {
   unreviewedSafety: false,
-  debugReplay: async () => ({ enabled: false, file: 'fixture/conversation.log' }),
+  debugDiagnostics: async (action) => {
+    if (action === 'start' || action === 'stop') diagnosticsRecording = action === 'start';
+    if (action === 'security-on' || action === 'security-off') securityTracing = action === 'security-on';
+    calls.push({ kind: 'debug-diagnostics', action });
+    return { recording: diagnosticsRecording, traceSecurity: securityTracing, safety: 'enforced', events: [] };
+  },
+  debugReplay: async (action) => {
+    if (action === 'enable') detailedReplay = true;
+    if (action === 'disable' || action === 'clear') detailedReplay = false;
+    return { enabled: detailedReplay, file: 'fixture/conversation.log' };
+  },
   openReferenceDraft: async () => crypto.randomUUID(),
   claimDraftReferences: async (_draftId, ids) => { if (ids.some((id) => !referenceBodies.has(id))) throw new Error('引用已失效'); },
   releaseReferenceDraft: async () => {},
@@ -140,7 +153,11 @@ const api: DesktopAPI = {
     for (const terminal of view.terminals) if (terminal.taskId === id) { terminal.state = 'human'; terminalEvent(terminal); }
     sync();
   },
-  listRemote: async () => [{ name: 'service', isDirectory: true, size: 0 }, { name: 'README.md', isDirectory: false, size: 512 }],
+  uploadRemote: async ({ hostId, directory }) => {
+    calls.push({ kind: 'sftp-upload', hostId, directory });
+    return { status: 'finished', directory, files: [{ name: 'fixture.txt', status: 'uploaded' }], stopped: false };
+  },
+  listRemote: async (id, path) => { calls.push({ kind: 'list-remote', id, path }); return [{ name: 'service', isDirectory: true, size: 0 }, { name: 'README.md', isDirectory: false, size: 512 }]; },
   decideApproval: async (id, approved) => { calls.push({ kind: 'approval', id, approved }); view.approvals = view.approvals.filter((item) => item.id !== id); sync(); },
   renewApproval: async (id) => {
     const approval = view.approvals.find((item) => item.id === id);
@@ -157,7 +174,7 @@ const api: DesktopAPI = {
   testModelConnection: async () => ({ latencyMs: 12 }),
   outboundLimit: async () => outboundLedger,
   saveOutboundLimit: async (cap) => { outboundLedger = { ...outboundLedger, cap }; return structuredClone(outboundLedger); },
-  testHostConnection: async (input) => { calls.push({ kind: 'test-host', input }); return { status: 'success', latencyMs: 42 }; },
+  testHostConnection: async (input) => { calls.push({ kind: 'test-host', input }); return { status: 'success', latencyMs: 42, hostKey: 'unknown' }; },
   saveModelProfile: async (profile) => { calls.push({ kind: 'profile', profile }); },
   saveReviewSettings: async (settings) => { calls.push({ kind: 'review-settings', settings }); },
   appVersion: async () => '0.1.0-smoke',

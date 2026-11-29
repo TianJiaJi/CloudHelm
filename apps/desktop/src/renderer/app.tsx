@@ -20,6 +20,10 @@ import { terminalActions } from './terminal-actions.js';
 import { focusHostTreeSearch } from './host-tree-actions.js';
 import { SshLayout } from './ssh-layout.js';
 import { AgentLayout } from './agent-layout.js';
+import { WorkspaceDock } from './workspace-dock.js';
+import { WindowChrome } from './window-chrome.js';
+import { WorkspaceSurfaces } from './workspace-surfaces.js';
+import { drawerTab } from './workspace-selection.js';
 import type { LayoutProps } from './layout-props.js';
 import styles from './ui.module.css';
 
@@ -52,9 +56,11 @@ export function App(): React.JSX.Element {
     else action();
   }
   const activeTab = tabs.find((tab) => tab.id === activeTabId);
-  const activeTerminal = activeTab?.kind === 'terminal' ? terminals[activeTab.terminalId] : undefined;
+  const terminalTab = ui.layoutMode === 'agent' ? (ui.drawerOpen ? drawerTab(tabs, activeTabId) : undefined) : activeTab;
+  const activeTerminal = !settingsOpen && terminalTab?.kind === 'terminal' ? terminals[terminalTab.terminalId] : undefined;
   const terminalId = activeTerminal?.id;
-  const reportTerminalError = useCallback((message: string) => setError(message, terminalId ? { terminalId } : undefined), [setError, terminalId]);
+  const reportTerminal = useCallback((id: string, message: string) => setError(message, { terminalId: id }), [setError]);
+  const reportTerminalError = (message: string): void => terminalId ? reportTerminal(terminalId, message) : setError(message);
   const reportConversationError = useCallback((message: string) => setError(message,
     selectedConversationId ? { conversationId: selectedConversationId } : undefined), [setError, selectedConversationId]);
   const activeHost = snapshot?.hosts.find((host) => host.id === activeHostId);
@@ -171,7 +177,7 @@ export function App(): React.JSX.Element {
   function quoteTerminal(): void {
     if (!activeTerminal) return;
     const source = activeTerminal;
-    const conversationId = selectedConversationId ?? undefined;
+    const conversationId = activeHostId === source.hostId ? selectedConversationId ?? undefined : undefined;
     const key = conversationId ?? `draft:${source.hostId}`;
     const selection = terminalActions(source.id)?.getSelection() || undefined;
     void capture(async () => {
@@ -191,6 +197,8 @@ export function App(): React.JSX.Element {
       { id: 'safety', label: '安全设置', icon: 'shield', run: () => navigate(() => setDialog({ kind: 'safety', hostId: host.id })) },
       { id: 'new-terminal', label: '新终端', icon: 'terminal', ...hintFor('terminal.new'),
         run: () => navigate(() => void connectHost(host.id, true)) },
+      { id: 'files', label: '打开 SFTP 文件', icon: 'folder', disabled: host.status !== 'connected',
+        run: () => navigate(() => useUi.getState().openFiles(host.id)) },
       { id: 'disconnect', label: '断开 SSH', icon: 'disconnect', run: () => navigate(() => disconnect(host)) },
       { id: 'd1', separator: true },
       { id: 'remove-host', label: '移除主机', danger: true, run: () => removeHost(host) }
@@ -258,24 +266,31 @@ export function App(): React.JSX.Element {
     'tab.previous': () => cycleTab(-1),
     'agent.toggle': () => useUi.getState().toggleAgentPanel(),
     'terminal.toggleDrawer': () => { if (useUi.getState().layoutMode === 'agent') useUi.getState().toggleDrawer(); },
-    'search.focus': () => { if (useUi.getState().layoutMode === 'agent') focusHostTreeSearch(); },
+    'search.focus': () => focusHostTreeSearch(useUi.getState().layoutMode),
     'terminal.copy': () => { const target = terminalActions(terminalId); if (target?.getSelection()) void copyText(target.getSelection()); },
     'terminal.paste': () => { const text = readClipboardText(); void text.then((value) => { if (value) terminalActions(terminalId)?.paste(value); }).catch(() => undefined); },
     'terminal.selectAll': () => terminalActions(terminalId)?.selectAll(),
     'terminal.clear': () => terminalActions(terminalId)?.clear(),
+    'terminal.find': () => terminalActions(terminalId)?.find(),
     'terminal.quote': () => quoteTerminal()
   });
 
   const layoutProps: LayoutProps = {
-    connecting, hiddenInputs, appVersion, navigate, connectHost, disconnect, closeTab, closeTabs, quoteTerminal,
-    openInput: (id) => setHiddenInputs((items) => items.filter((item) => item !== id)),
+    connecting, appVersion, navigate, connectHost, disconnect, closeTab, quoteTerminal,
     openHostDialog: () => navigate(() => setDialog({ kind: 'host' })),
-    setError, reportTerminalError, reportConversationError, hostActions, conversationActions, tabActions, registerNavigationGuard
+    setError, reportTerminalError, hostActions, conversationActions, tabActions
   };
   const sensitiveInput = snapshot?.inputs.find((input) => (input.kind === 'secret' || input.kind === 'otp') && !hiddenInputs.includes(input.id));
   const hosts = snapshot?.hosts.filter((host) => !host.archived) ?? [];
   return <div className={styles.app} onContextMenu={handleContextMenu}>
-    {ui.layoutMode === 'agent' ? <AgentLayout {...layoutProps} /> : <SshLayout {...layoutProps} />}
+    <WindowChrome />
+    <WorkspaceDock>
+      <SshLayout {...layoutProps} />
+      <AgentLayout {...layoutProps} />
+      <WorkspaceSurfaces connectHost={connectHost} quoteTerminal={quoteTerminal} setError={setError} reportTerminal={reportTerminal}
+        reportConversationError={reportConversationError} hiddenInputs={hiddenInputs} registerNavigationGuard={registerNavigationGuard}
+        openInput={(id) => setHiddenInputs((items) => items.filter((item) => item !== id))} />
+    </WorkspaceDock>
     {dialog?.kind === 'host' && <HostDialog hosts={hosts} editing={snapshot?.hosts.find((host) => host.id === dialog.hostId)} close={() => setDialog(null)} report={setError} />}
     {dialog?.kind === 'safety' && snapshot?.hosts.find((host) => host.id === dialog.hostId) && <SafetyDialog host={snapshot.hosts.find((host) => host.id === dialog.hostId)!} close={() => setDialog(null)} report={setError} />}
     {confirmation && <ConfirmDialog title={confirmation.title} confirmLabel={confirmation.label} action={confirmation.action} close={() => setConfirmation(null)} report={setError}>{confirmation.message}</ConfirmDialog>}

@@ -8,12 +8,16 @@ import ui from './ui.module.css';
 import styles from './host-editor.module.css';
 
 const sections = [
-  { id: 'general', label: '常规', component: GeneralFields }, { id: 'authentication', label: '身份验证', component: AuthenticationFields },
+  { id: 'general', label: '常规', component: BasicFields },
   { id: 'connection', label: '连接', component: ConnectionFields }, { id: 'proxy', label: '代理', component: ProxyFields },
   { id: 'terminal', label: '终端与文件', component: TerminalFields }, { id: 'x11', label: 'X11 转发', component: X11Fields },
   { id: 'algorithms', label: '算法', component: AlgorithmFields }, { id: 'session', label: '启动设置', component: SessionFields }
 ] as const;
 type Section = typeof sections[number]['id'];
+
+function BasicFields(props: HostEditorFields): React.JSX.Element {
+  return <><GeneralFields {...props} /><AuthenticationFields {...props} /></>;
+}
 
 export function HostDialog({ hosts, editing, close, report }: {
   hosts: HostView[]; editing?: HostView; close(): void; report(value: string): void;
@@ -27,7 +31,7 @@ export function HostDialog({ hosts, editing, close, report }: {
   const patch = useMemo(() => Object.fromEntries(Object.entries(credentials).filter(([, value]) => value !== undefined)) as HostCredentialsPatch, [credentials]);
   const [section, setSection] = useState<Section>('general');
   const [saving, setSaving] = useState(false), [selectingKey, setSelectingKey] = useState(false);
-  const connectionTest = useHostConnectionTest(draft, '', editing?.id, report, patch);
+  const connectionTest = useHostConnectionTest(draft, editing?.id, report, patch.proxyPassword);
   const busy = saving || selectingKey || connectionTest.testing;
   const update = (change: Partial<HostDraft>) => setDraft((current) => ({ ...current, ...change }));
   async function selectKey(): Promise<void> {
@@ -36,15 +40,19 @@ export function HostDialog({ hosts, editing, close, report }: {
     try { await capture(async () => { const path = await window.cloudhelm.selectPrivateKey(); if (path !== null) update({ privateKeyPath: path }); }, report); }
     finally { setSelectingKey(false); }
   }
+  function focusInvalid(form: HTMLFormElement, selector: string): boolean {
+    const invalid = form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(selector);
+    if (!invalid) return false;
+    const id = invalid.closest<HTMLElement>('[data-host-section]')?.dataset.hostSection as Section | undefined;
+    if (id) setSection(id);
+    for (let detail = invalid.closest('details'); detail; detail = detail.parentElement?.closest('details') ?? null) detail.open = true;
+    requestAnimationFrame(() => { invalid.focus(); invalid.reportValidity(); });
+    return true;
+  }
   function validate(form: HTMLFormElement): boolean {
-    const invalid = form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input:invalid, select:invalid, textarea:invalid');
-    if (invalid) {
-      const id = invalid.closest<HTMLElement>('[data-host-section]')?.dataset.hostSection as Section | undefined;
-      if (id) setSection(id);
-      requestAnimationFrame(() => { invalid.focus(); invalid.reportValidity(); }); return false;
-    }
+    if (focusInvalid(form, 'input:invalid, select:invalid, textarea:invalid')) return false;
     try { validateHostConnectionSettings(draft); }
-    catch (error) { if (draft.auth === 'agent' || draft.auth === 'private-key' && !draft.privateKeyPath) setSection('authentication'); report(error instanceof Error ? error.message : '主机配置无效'); return false; }
+    catch (error) { if (draft.auth === 'agent' || draft.auth === 'private-key' && !draft.privateKeyPath) setSection('general'); report(error instanceof Error ? error.message : '主机配置无效'); return false; }
     return true;
   }
   async function save(form: HTMLFormElement): Promise<void> {
@@ -52,8 +60,10 @@ export function HostDialog({ hosts, editing, close, report }: {
     setSaving(true);
     try { await capture(async () => {
       const changes = Object.keys(patch).length ? patch : undefined;
-      if (editing) await window.cloudhelm.editHost(editing.id, draft, undefined, changes);
-      else await window.cloudhelm.addHost(draft, changes);
+      const address = draft.address.trim();
+      const formDraft = { ...draft, address, label: draft.label.trim() || address.slice(0, 80), username: draft.username.trim() };
+      if (editing) await window.cloudhelm.editHost(editing.id, formDraft, undefined, changes);
+      else await window.cloudhelm.addHost(formDraft, changes);
       setCredentials({}); close();
     }, report); } finally { setSaving(false); }
   }
@@ -61,7 +71,7 @@ export function HostDialog({ hosts, editing, close, report }: {
     editing, hosts, selectingKey, selectKey: () => void selectKey() };
   return <div className={ui.scrim}><form noValidate className={`${ui.dialog} ${styles.editor}`} role="dialog" aria-modal="true" aria-labelledby="host-title"
     onSubmit={(event) => { event.preventDefault(); void save(event.currentTarget); }}>
-    <header className={styles.header}><h2 id="host-title">{editing ? '编辑 SSH 主机' : '添加 SSH 主机'}</h2>
+    <header className={styles.header}><div><h2 id="host-title">{editing ? '编辑 SSH 主机' : '添加 SSH 主机'}</h2><small>填写连接信息，保存后可随时打开终端。</small></div>
       <button type="button" aria-label="关闭" disabled={saving} onClick={close}><Icon name="close" /></button></header>
     {editing && <p className={styles.existing}>连接参数只对新连接生效；保存后关闭旧终端并重新连接。正在运行的对话仍使用原连接。</p>}
     <div className={styles.body}>
@@ -79,11 +89,13 @@ export function HostDialog({ hosts, editing, close, report }: {
           className={styles.section} hidden={section !== id} data-host-section={id}><Fields {...props} /></section>)}
       </fieldset></div>
     </div>
-    <div className={styles.testStatus}><HostConnectionTestStatus testing={connectionTest.testing} result={connectionTest.result}
-      confirm={(id) => void connectionTest.test(id)} dismiss={connectionTest.dismiss} /></div>
+    <div className={styles.testStatus}><HostConnectionTestStatus testing={connectionTest.testing} result={connectionTest.result} /></div>
     <footer className={styles.footer}>
-      <Button disabled={busy} onClick={(event) => { const form = event.currentTarget.form; if (form && validate(form)) void connectionTest.test(); }}>{connectionTest.testing ? '正在测试…' : '测试连接'}</Button>
-      <small>测试只检查 SSH 连接，不执行启动命令或开启 X11。</small>
+      <Button disabled={busy} onClick={(event) => {
+        const form = event.currentTarget.form;
+        if (form && !focusInvalid(form, '[data-probe-field]:invalid')) void connectionTest.test();
+      }}>{connectionTest.testing ? '正在测试…' : '测试连接'}</Button>
+      <small>只探测 SSH 服务是否可达，不登录目标。正式连接时再核对指纹。</small>
       <Button disabled={saving} onClick={close}>取消</Button>
       <Button variant="primary" type="submit" disabled={busy}>{saving ? '保存中…' : '保存'}</Button>
     </footer>

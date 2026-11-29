@@ -29,13 +29,17 @@ useUi.subscribe((state, previous) => {
 });
 
 /** Reading surface and composer shared by the SSH rail and the Agent view. */
-export function StreamArea({ snapshot, host, conversation, report, openInput, hiddenInputs }: {
+export function StreamArea({ snapshot, host, conversation, report, openInput, hiddenInputs, visible }: {
   snapshot: AppSnapshot; host?: HostView; conversation?: TaskView;
-  report(error: string): void; openInput(id: string): void; hiddenInputs: string[];
+  report(error: string): void; openInput(id: string): void; hiddenInputs: string[]; visible: boolean;
 }): React.JSX.Element {
   const [models, setModels] = useState<ModelOption[]>([]);
   const scroll = useRef<HTMLDivElement>(null);
   const scrollPinned = useRef(true);
+  const positions = useRef(new Map<string, number>());
+  const viewKey = conversation?.id ?? `draft:${host?.id ?? 'chat'}`;
+  const latestReport = useRef(report);
+  latestReport.current = report;
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const execution = conversation && snapshot.execution?.[conversation.id];
   const terminal = useUi((state) => {
@@ -48,22 +52,29 @@ export function StreamArea({ snapshot, host, conversation, report, openInput, hi
   const activity = conversation?.status === 'running'
     ? live && !live.status ? '正在回复…' : activePlan?.title ?? (execution?.remote === 'running' ? '正在执行远端操作…' : '正在处理')
     : conversation?.status === 'waiting-review' && !snapshot.approvals.some((item) => item.taskId === conversation.id) ? '正在准备操作审批…' : undefined;
-  useEffect(() => { void window.cloudhelm.availableModels().then(setModels).catch((error: unknown) => report(String(error))); }, [snapshot.profile.provider, snapshot.profile.modelId, snapshot.profile.hasKey, report]);
   useEffect(() => {
-    scrollPinned.current = true;
-    setAwayFromLatest(false);
-    if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [conversation?.id]);
+    let active = true;
+    void window.cloudhelm.availableModels().then((items) => { if (active) setModels(items); })
+      .catch((error: unknown) => { if (active) latestReport.current(String(error)); });
+    return () => { active = false; };
+  }, [snapshot.profile.provider, snapshot.profile.modelId, snapshot.profile.hasKey]);
+  useEffect(() => {
+    if (!visible || !scroll.current) return;
+    const position = positions.current.get(viewKey);
+    scrollPinned.current = position === undefined;
+    setAwayFromLatest(!scrollPinned.current);
+    scroll.current.scrollTop = position ?? scroll.current.scrollHeight;
+  }, [visible, viewKey]);
   useEffect(() => {
     const element = scroll.current;
-    if (!element) return;
+    if (!element || !visible) return;
     let frame = 0;
     const follow = (): void => {
       if (!scrollPinned.current || frame) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
         const selection = window.getSelection();
-        if (!scrollPinned.current || selection && !selection.isCollapsed && element.contains(selection.anchorNode)) return;
+        if (!element.clientHeight || !scrollPinned.current || selection && !selection.isCollapsed && element.contains(selection.anchorNode)) return;
         element.scrollTop = element.scrollHeight;
       });
     };
@@ -73,7 +84,7 @@ export function StreamArea({ snapshot, host, conversation, report, openInput, hi
     resize.observe(element);
     if (element.firstElementChild) resize.observe(element.firstElementChild);
     return () => { observer.disconnect(); resize.disconnect(); if (frame) window.cancelAnimationFrame(frame); };
-  }, [conversation?.id]);
+  }, [viewKey, visible]);
   const queued = (snapshot.queuedInputs ?? []).filter((item) => item.taskId === conversation?.id);
   const agentActivity = conversation && snapshot.agentActivity?.[conversation.id];
   return <>
@@ -83,12 +94,18 @@ export function StreamArea({ snapshot, host, conversation, report, openInput, hi
       onTouchMove={() => { scrollPinned.current = false; }}
       onPointerMove={(event) => { if (event.buttons === 1) scrollPinned.current = false; }}
       onKeyDown={(event) => { if (['PageUp', 'Home', 'ArrowUp'].includes(event.key)) scrollPinned.current = false; }}
-      onScroll={(event) => { const element = event.currentTarget; const atBottom = element.scrollHeight - element.clientHeight - element.scrollTop < 48;
-        scrollPinned.current = atBottom; setAwayFromLatest(!atBottom); }}>
+      onScroll={(event) => {
+        const element = event.currentTarget;
+        if (!visible || !element.clientHeight) return;
+        const atBottom = element.scrollHeight - element.clientHeight - element.scrollTop < 48;
+        if (atBottom) positions.current.delete(viewKey);
+        else positions.current.set(viewKey, element.scrollTop);
+        scrollPinned.current = atBottom; setAwayFromLatest(!atBottom);
+      }}>
       <div className={panelStyles.readingColumn}>
       {!conversation && <div className={panelStyles.agentWelcome}><span className={panelStyles.welcomeIcon}><Icon name="sparkles" size={23} /></span>
-        <small>CLOUDHELM ASSISTANT</small><h2>{host ? '这台服务器，需要做些什么？' : '有什么想聊的？'}</h2>
-        <p>{host ? '用自然语言告诉我目标。我会调查、执行并验证结果，需要你决定时会在这里说明。' : '可以直接提问。连接左侧主机后，也可以让我协助操作服务器。'}</p>
+        <small>CLOUDHELM AGENT</small><h2>{host ? '想在这台主机上做什么？' : '今天想完成什么？'}</h2>
+        <p>{host ? '描述你的目标。Agent 会检查现状、执行操作，并在需要时请你确认。' : '规划部署、排查问题，或连接主机，让 Agent 协助你完成操作。'}</p>
         <div className={panelStyles.suggestions}><span>从一个想法开始</span>{(host ? ['检查这台服务器的磁盘占用', '帮我把这个服务装成 Docker 并启动'] : ['帮我梳理一个服务的部署步骤', '解释一下 SSH 密钥和密码登录的区别']).map((text) =>
           <button type="button" key={text} className={panelStyles.suggestion} onClick={() => useMessageDrafts.getState().set(`draft:${host?.id ?? 'chat'}`, { parts: [{ type: 'text', text }], caret: text.length })}><Icon name={host ? 'terminal' : 'chat'} size={14} />{text}<Icon name="chevron" size={11} /></button>)}</div>
       </div>}
@@ -106,7 +123,7 @@ export function StreamArea({ snapshot, host, conversation, report, openInput, hi
       </div>
     </div>
     {awayFromLatest && <button type="button" className={panelStyles.jumpToLatest} onClick={() => {
-      scrollPinned.current = true; setAwayFromLatest(false);
+      positions.current.delete(viewKey); scrollPinned.current = true; setAwayFromLatest(false);
       if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
     }}><Icon name="arrow" size={12} />回到最新</button>}
     </div>

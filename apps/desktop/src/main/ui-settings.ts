@@ -38,9 +38,19 @@ export function saveLayoutSettings(store: SqliteStore, settings: StoredLayoutSet
   store.put('settings', 'layout', { mode: settings.mode });
 }
 
-/** Window chrome color applied before the renderer paints; avoids a theme flash. */
-export function windowBackgroundColor(store: SqliteStore | undefined, systemPrefersLight: boolean): string {
+function usesLightTheme(store: SqliteStore | undefined, systemPrefersLight: boolean): boolean {
   const mode = store ? appearanceSettings(store).mode : 'system';
-  const light = mode === 'light' || (mode === 'system' && systemPrefersLight);
-  return light ? '#f6f6f7' : '#16171a';
+  return mode === 'light' || (mode === 'system' && systemPrefersLight);
+}
+
+/** Window color before the renderer paints; avoids a theme flash. */
+export function windowBackgroundColor(store: SqliteStore | undefined, systemPrefersLight: boolean): string {
+  return usesLightTheme(store, systemPrefersLight) ? '#f6f6f7' : '#16171a';
+}
+
+/** Keep the native caption buttons on the same 40px surface as the renderer title bar. */
+export function windowTitleBarOverlay(store: SqliteStore | undefined, systemPrefersLight: boolean): { color: string; symbolColor: string; height: number } {
+  return usesLightTheme(store, systemPrefersLight)
+    ? { color: '#eceef4', symbolColor: '#323947', height: 40 }
+    : { color: '#252931', symbolColor: '#e1e5ee', height: 40 };
 }

@@ -1,4 +1,5 @@
 import { checkModelButtonHover } from './check-model-button-hover.mjs';
+import { openSshHistory } from './open-ssh-history.mjs';
 import { checkApprovalContrast } from './check-approval-contrast.mjs';
 import { checkMessageReferences } from './check-message-references.mjs';
 import { checkRequestBudget } from './check-request-budget.mjs';
@@ -202,9 +203,9 @@ async function exerciseInputIsolation() {
   await page.getByRole('button', { name: '打开 AI 专用终端' }).click();
   await page.evaluate(() => window.fixture.inject({ type: 'terminal-data', terminalId: 'agent1', data: '\u001b[6n' }));
   await page.waitForFunction(() => window.fixture.calls.some((call) => call.kind === 'protocol'));
-  await page.locator('.xterm-helper-textarea').press('Control+c');
+  await page.locator('[aria-label="SSH terminal"]:visible .xterm-helper-textarea').press('Control+c');
   await page.waitForFunction(() => window.fixture.calls.some((call) => call.kind === 'stop-terminal'));
-  await page.locator('.xterm-helper-textarea').pressSequentially('pwd');
+  await page.locator('[aria-label="SSH terminal"]:visible .xterm-helper-textarea').pressSequentially('pwd');
   await page.waitForFunction(() => window.fixture.calls.some((call) => call.kind === 'input'));
   const keyboardCalls = await calls();
   assert.ok(keyboardCalls.findIndex((call) => call.kind === 'stop-terminal') < keyboardCalls.findIndex((call) => call.kind === 'input'));
@@ -230,6 +231,7 @@ async function exerciseAsyncErrors() {
     window.fixture.asyncErrorSnapshot = snapshot;
     window.fixture.inject({ type: 'snapshot', value: snapshot });
   });
+  await openSshHistory(page);
   await page.getByRole('button', { name: /曾经失败的历史对话/ }).click();
   assert.equal(await page.getByRole('alertdialog').count(), 0);
   await page.getByText('模型身份验证未通过', { exact: true }).waitFor();
@@ -286,7 +288,8 @@ async function exerciseHostControls() {
   await trigger.click();
   const menu = page.getByRole('menu', { name: '生产服务器 主机操作' });
   await menu.waitFor();
-  assert.equal(await menu.getByRole('menuitem').count(), 5);
+  assert.equal(await menu.getByRole('menuitem').count(), 6);
+  assert.equal(await menu.getByRole('menuitem', { name: '打开 SFTP 文件' }).count(), 1);
   assert.equal(await menu.getByRole('menuitem').evaluateAll((items) => items.every((item) => {
     const bounds = item.getBoundingClientRect();
     return item.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
@@ -304,12 +307,12 @@ async function exerciseHostControls() {
   assert.equal(await trigger.evaluate((element) => element === document.activeElement), true);
   await trigger.click();
   await menu.waitFor();
-  await page.getByRole('heading', { name: '你的服务器，随时连接' }).click();
+  await page.getByRole('heading', { name: '从这里连接服务器' }).click();
   await menu.waitFor({ state: 'detached' });
   await trigger.click();
   await page.getByRole('menuitem', { name: '编辑主机' }).click();
   const dialog = page.getByRole('dialog', { name: '编辑 SSH 主机' });
-  await dialog.getByRole('tab', { name: '身份验证', exact: true }).click();
+  await dialog.getByRole('tab', { name: '常规', exact: true }).click();
   await dialog.getByLabel('认证方式').selectOption('private-key');
   const keyPath = dialog.getByLabel('私钥路径');
   await keyPath.fill('/Users/demo/.ssh/original');
@@ -322,7 +325,8 @@ async function exerciseHostControls() {
   assert.equal(await keyPath.inputValue(), '/Users/demo/.ssh/server key', 'Cancel must preserve the selected path');
   await configureHostEditor(page, dialog, screenshot);
   await checkHostTestControls(page, dialog);
-  await dialog.getByRole('tab', { name: '身份验证', exact: true }).click();
+  await dialog.getByRole('tab', { name: '常规', exact: true }).click();
+  await keyPath.scrollIntoViewIfNeeded();
   await screenshot('host-private-key-dark.png');
   await page.emulateMedia({ colorScheme: 'light' });
   await page.setViewportSize({ width: 980, height: 640 });
