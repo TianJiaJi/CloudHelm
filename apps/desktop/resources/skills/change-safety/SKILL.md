@@ -26,7 +26,7 @@ description: 远程变更操作的安全纪律：变更前目标与回滚评估�
 - 现有文件的修改走受控编辑链：`read_remote_file` 或 `prepare_remote_edit`（需要时 privilege 参数）读取与准备，`apply_remote_edit` 携带后端 editId 应用，`check_remote_edit` 只证明语法。
 - 凭证回执（receipt）是变更落盘的凭据；校验回执内容与预期一致。
 - 没有 editId 就停下；不用 Shell 造场、身份切换或删除重建来绕过编辑链。
-- 新建文件可用新建类工具；不通过哈希或提权旁路。
+- 新建文件使用当前工具声明支持的新建入口，先明确目标已存在时的处理方式；不通过哈希或提权旁路。
 
 ## 审核语义
 

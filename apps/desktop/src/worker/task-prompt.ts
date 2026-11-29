@@ -42,7 +42,7 @@ function situationNarrative(task: TaskView, hosts: RuntimeHost[], observations: 
 export function createTaskPrompt(task: TaskView, hosts: RuntimeHost[], operations: () => OperationView[],
   roundOperations: () => OperationView[], privileged?: PrivilegedTaskAccess, _hasReport: () => boolean = () => false,
   intent: () => TaskIntentState | undefined = () => task.intent, _submissionClosed: () => boolean = () => false,
-  environment?: HostEnvironmentAccess): () => string {
+  environment?: HostEnvironmentAccess, delegateAnalysis?: () => boolean): () => string {
   return () => {
     const owned = mergeOperationViews(operations()).filter((operation) => operation.taskId === task.id);
     const unresolvedCount = owned.filter(operationOutcomeResolvable).length;
@@ -65,7 +65,8 @@ export function createTaskPrompt(task: TaskView, hosts: RuntimeHost[], operation
       upload_selected_file: remote && local.length > 0,
       list_selected_directory: local.some((scope) => scope.kind === 'directory'), read_selected_text_file: local.length > 0,
       update_plan: 'conditional', ask_user: 'conditional', read_operation_log: owned.length > 0,
-      record_reconciled_result: unresolvedCount > 0, submit_verification: false
+      record_reconciled_result: unresolvedCount > 0, submit_verification: false,
+      propose_skill: true, delegate_analysis: delegateAnalysis?.() === true
     }, taskId: task.id, unresolvedCount, reportCount, reportPending, reportOptional: true, confirmedRootSessions: roots ?? null,
     omittedRootSessions: Math.max(0, (confirmed?.length ?? 0) - 8) };
     const hint = `# Current tool applicability\nHints, not host-wide locks or approval; true=available, conditional=task-dependent, null=unknown.\n${JSON.stringify(projection)}`;

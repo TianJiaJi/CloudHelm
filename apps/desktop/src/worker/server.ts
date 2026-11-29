@@ -24,6 +24,9 @@ import { FileOperationExecutor } from './file-operation-executor.js';
 import { ManualSessionAuthorization } from './manual-session-authorization.js';
 import { runtimeSshCredentials } from '@cloudhelm/contracts/runtime';
 import { testHostConnection } from './host-connection-test.js';
+import { inspectManualFile, saveManualFile } from './manual-file-editor.js';
+import { downloadManualFile } from './manual-file-download.js';
+import { changeManualFile } from './manual-file-changes.js';
 import { prepareManualSftp, uploadManualSftp } from './manual-sftp.js';
 import { InputCommitClient } from './input-commit-client.js';
 import { OperationCommitClient } from './operation-commit-client.js';
@@ -267,6 +270,10 @@ export class WorkerServer {
         if (!host) throw new Error('请先正式连接此 SSH 主机');
         return prepareManualSftp(this.ssh, call.hostId, host.username, call.directory);
       }
+      case 'manual-file-download': return downloadManualFile(this.ssh, call.target, call.name, call.local);
+      case 'manual-file-inspect': return inspectManualFile(this.ssh, call.target, call.name);
+      case 'manual-file-save': return saveManualFile(this.ssh, call.target, call.name, call.revision, call.text);
+      case 'manual-file-change': return changeManualFile(this.ssh, call.target, call.change);
       case 'manual-sftp-upload': return uploadManualSftp(this.ssh, call.target, call.paths);
       case 'start-task': {
         this.bindHostRiskDomains(call.hosts);
@@ -344,6 +351,7 @@ export class WorkerServer {
         if (call.method === 'answer-clarification') return runner.answerClarification(call.requestId, call.answers);
         return runner.cancelClarification(call.requestId);
       }
+      case 'stop-subagent': return this.tasks.get(call.taskId)?.stopSubagent(call.id);
       case 'cancel-queued-input': {
         const runner = this.tasks.get(call.taskId);
         if (!runner) throw new Error('Input queue unavailable; no conversation was restored');

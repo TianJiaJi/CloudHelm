@@ -46,7 +46,7 @@ export class MessagePreparations {
         const part = call.document.parts.find((part) => part.type === 'reference' && part.reference.id === id);
         this.event({ type: 'message-preparation', requestId: call.requestId,
           referenceId: part?.type === 'reference' ? part.instanceId ?? id : id, status: 'compressing' });
-      });
+      }, call.skillContext);
       controller.signal.throwIfAborted();
       if (context.snapshot().revision !== prepared.contextRevision) throw new Error('活动上下文已变化，消息未投递');
       return { ...prepared, preparedContext: runner ? { beforeRevision: runner.preparationSnapshot().revision, revision: prepared.contextRevision } : undefined };

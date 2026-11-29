@@ -2,7 +2,7 @@ import { documentText, type ContentModelPort, type MessageDocument, type Referen
 
 /** Compress only when the assembled request exceeds the available model budget. */
 export async function prepareMessage(document: MessageDocument, originals: ReferenceBody[], model: ContentModelPort,
-  usedTokens: number, signal: AbortSignal, progress: (id: string) => void = () => {}) {
+  usedTokens: number, signal: AbortSignal, progress: (id: string) => void = () => {}, skillContext = '') {
   signal.throwIfAborted();
   const bodies = new Map(originals.map((body) => [body.reference.id, { ...body, summary: undefined as string | undefined }]));
   const references = document.parts.filter((part) => part.type === 'reference');
@@ -15,20 +15,20 @@ export async function prepareMessage(document: MessageDocument, originals: Refer
   const budget = Math.floor(model.contextWindow - model.reserveTokens - Math.max(0, usedTokens));
   if (budget < 256) throw new Error('当前对话上下文不足，请先整理上下文或开始新对话');
   const question = document.parts.filter((part) => part.type === 'text').map((part) => part.text).join('');
-  const textOnly = model.estimate(question);
+  const textOnly = model.estimate(question + skillContext);
   if (textOnly >= budget) throw new Error('问题文字超过模型上下文容量，请缩短问题');
   const candidates = [...bodies.values()].sort((a, b) => model.estimate(b.original) - model.estimate(a.original));
   for (const body of candidates) {
     signal.throwIfAborted();
-    if (model.estimate(documentText(document.parts, bodies)) <= budget) break;
+    if (model.estimate(documentText(document.parts, bodies) + skillContext) <= budget) break;
     progress(body.reference.id);
     const other = model.estimate(documentText(document.parts, new Map([...bodies].map(([id, item]) => [id,
-      id === body.reference.id ? { ...item, original: '', summary: '' } : item]))));
+      id === body.reference.id ? { ...item, original: '', summary: '' } : item]))) + skillContext);
     const target = Math.max(128, Math.min(Math.floor((budget - textOnly) / Math.max(1, bodies.size) / 2), budget - other - 128));
     body.summary = await summarizeChunks(body.original, question, target, model, signal);
   }
   signal.throwIfAborted();
-  const text = documentText(document.parts, bodies);
+  const text = documentText(document.parts, bodies) + skillContext;
   if (model.estimate(text) > budget) throw new Error('压缩后仍超过上下文容量，请缩小引用范围或开始新对话');
   // Only original user-authored material can enter authorization intent. Model-derived
   // summaries belong to the request projection, never to the explicit-intent ledger.

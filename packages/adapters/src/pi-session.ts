@@ -109,6 +109,7 @@ class PiConversationSession implements ConversationSession {
   private readonly inputQueue: PiInputQueue;
   private readonly pendingDocuments: Array<MessageDocument | undefined> = [];
   private readonly documents = new Map<string, MessageDocument>();
+  private readonly streamIds = new Map<string, string>();
   private readonly projected = new Set<string>();
   private usageReady = false;
   private switched = false;
@@ -135,6 +136,10 @@ class PiConversationSession implements ConversationSession {
       if (entry.type === 'custom' && entry.customType === 'cloudhelm-message-document') {
         const saved = entry.data as { entryId: string; document: MessageDocument };
         this.documents.set(saved.entryId, saved.document);
+      }
+      if (entry.type === 'custom' && entry.customType === 'cloudhelm-text-stream') {
+        const saved = entry.data as { entryId?: unknown; streamId?: unknown };
+        if (typeof saved.entryId === 'string' && typeof saved.streamId === 'string') this.streamIds.set(saved.entryId, saved.streamId);
       }
     }
     const saved = [...session.sessionManager.getBranch()].reverse().find((entry) => entry.type === 'custom' && entry.customType === 'cloudhelm-thinking');
@@ -513,8 +518,16 @@ class PiConversationSession implements ConversationSession {
         : message.content.filter((part) => part.type === 'text').map((part) => part.text).join('');
       const reasoning = message.role === 'assistant' ? reasoningView(message) : undefined;
       const responseStatus = message.role === 'assistant' && ['aborted', 'error', 'length'].includes(message.stopReason) ? 'interrupted' : undefined;
+      let streamId: string | undefined;
+      if (ending?.message === message) streamId = ending?.streamId;
+      else streamId = this.streamIds.get(entry.id);
+      if (ending?.message === message && ending?.streamId && message.role === 'assistant') {
+        // Persist the streamed text identity so a restored session projects stable IDs.
+        this.streamIds.set(entry.id, ending.streamId);
+        this.session.sessionManager.appendCustomEntry('cloudhelm-text-stream', { entryId: entry.id, streamId: ending.streamId });
+      }
       if (text.trim() || reasoning) this.options.event({ type: 'text', value: { entryId: entry.id, reasoning, document,
-        streamId: ending?.message === message ? ending?.streamId : undefined, responseStatus,
+        streamId, responseStatus,
         role: message.role === 'assistant' ? 'agent' : 'user', source: message.role === 'assistant' ? 'assistant' : 'input', text: document ? document.parts.map((part) => part.type === 'text' ? part.text : part.reference.kind === 'terminal' ? '[Terminal]' : '[粘贴文本]').join('') : text, createdAt: message.timestamp,
         model: message.role === 'assistant' ? { provider: message.provider, modelId: message.model } : undefined } });
     }

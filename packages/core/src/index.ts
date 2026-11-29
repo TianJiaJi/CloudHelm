@@ -42,6 +42,7 @@ export * from './serial-call.js';
 export * from './service-observation.js';
 
 export * from './message-content.js';
+export * from './skill-draft.js';
 export * from './context-budget.js';
 export * from './action-event.js';
 export * from './shell-tool.js';

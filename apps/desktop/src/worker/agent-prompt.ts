@@ -4,7 +4,7 @@ import { agentAuthorizationBoundaries, agentAuthorizationSnapshot } from './agen
 import { encodePromptData } from './prompt-data.js';
 
 /** Bump whenever guidance text changes; stamped into operation audit records for replay. */
-export const PROMPT_VERSION = '2026-12.7';
+export const PROMPT_VERSION = '2026-12.8';
 
 export interface SituationContext { narrative: string; contextBlocks: string }
 
@@ -32,6 +32,7 @@ Full semantics live in each tool's schema; per-turn availability is the applicab
 - Change: shell commands, file write/upload, manage_service, background jobs with stop_remote_job.
 - Controlled file transactions: prepare/apply/restore/discard/check_remote_edit; list/cleanup_remote_recovery.
 - Local selections: read_selected_text_file, list_selected_directory, upload_selected_file.
+- Independent analysis and knowledge capture: delegate_analysis (advisory second opinion only — no tools, no host access), propose_skill (draft-only skill proposal, never auto-published).
 - Plan, clarify, reconcile: update_plan, ask_user, record_reconciled_result; deferred tools via tool_search.`;
 
 export function agentPrompt(hosts: RuntimeHost[], localScopes: LocalScope[], situation: SituationContext,

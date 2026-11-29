@@ -1,4 +1,8 @@
 import { ReferenceStore } from './reference-store.js';
+import { isBundledSkill, listSkills, setSkillEnabled } from './skill-settings.js';
+import { decideSkillDraft, listSkillDrafts, stageSkillDraft } from './skill-drafts.js';
+import { registerSkillImportIpc } from './skill-import-ipc.js';
+import { registerMcpSettingsIpc } from './mcp-settings.js';
 import { acquireProfileLock } from './profile-instance.js';
 import { resumeConversationCleanup } from './conversation-cleanup.js';
 import { DiagnosticLogger, diagnosticSettings } from './diagnostic-logger.js';
@@ -19,6 +23,7 @@ import { HostConnectionAttempts } from './host-connection-attempts.js';
 import { RuntimeBridge } from './runtime-bridge.js';
 import { HostConnectionTester } from './host-connection-test.js';
 import { registerManualSftpIpc } from './manual-sftp-ipc.js';
+import { registerManualFileIpc } from './manual-file-ipc.js';
 import { AppShutdown } from './app-shutdown.js';
 import { applicationTestWindowPolicy, silenceTestDialogs } from './test-window-policy.js';
 import { appearanceSettings, saveAppearanceSettings, windowBackgroundColor, layoutSettings, saveLayoutSettings, windowTitleBarOverlay } from './ui-settings.js';
@@ -64,6 +69,10 @@ function restoreLocalSelections(tokens: string[], scopes: LocalScope[]): void {
 
 let debugReplay: DebugReplay | undefined;
 const debugDiagnostics = new DebugDiagnostics(process.env.CLOUDHELM_UNREVIEWED === '1' ? 'unreviewed-launch' : 'enforced');
+
+function skillTaskExists(taskId: string): boolean {
+  try { state.getTask(taskId); return true; } catch { return false; }
+}
 
 function publish(event: AppEvent): void {
   debugReplay?.event(event);
@@ -127,6 +136,7 @@ function registerIpc(): void {
   });
   registerHostSafetyIpc(state, runtime);
   registerManualSftpIpc(() => window, state, runtime);
+  registerManualFileIpc(() => window, state, runtime);
   ipcMain.handle('cloudhelm:save-profile', (_event, profile: Parameters<DesktopAPI['saveModelProfile']>[0]) => state.saveProfile(profile));
   ipcMain.handle('cloudhelm:save-review-settings', async (_event, settings: Parameters<DesktopAPI['saveReviewSettings']>[0]) => {
     state.saveReviewSettings(settings);
@@ -144,6 +154,22 @@ function registerIpc(): void {
       await Promise.allSettled(tasks.map((task) => runtime.call({ method: 'pause-task', taskId: task.id })));
       throw error;
     }
+  });
+  registerMcpSettingsIpc(store);
+  ipcMain.handle('cloudhelm:stop-subagent', (_event, taskId: string, id: string) => {
+    if (typeof taskId !== 'string' || typeof id !== 'string' || !state.runningSubagent(taskId, id)) return;
+    return runtime.call({ method: 'stop-subagent', taskId, id });
+  });
+  registerSkillImportIpc(() => window, store, () => publish({ type: 'skill-library-changed' }));
+  ipcMain.handle('cloudhelm:list-skills', () => listSkills(store));
+  ipcMain.handle('cloudhelm:list-skill-drafts', () => listSkillDrafts(store, skillTaskExists));
+  ipcMain.handle('cloudhelm:decide-skill-draft', (_event, input: unknown) => {
+    decideSkillDraft(store, input, skillTaskExists);
+    publish({ type: 'skill-library-changed' });
+  });
+  ipcMain.handle('cloudhelm:set-skill-enabled', (_event, selection: unknown, enabled: unknown) => {
+    setSkillEnabled(store, selection, enabled);
+    publish({ type: 'skill-library-changed' });
   });
   ipcMain.handle('cloudhelm:shortcuts', () => state.shortcuts());
   ipcMain.handle('cloudhelm:save-shortcuts', (_event, settings: Parameters<DesktopAPI['saveShortcuts']>[0]) => state.saveShortcuts(settings));
@@ -304,6 +330,15 @@ void app.whenReady().then(async () => {
   logRuntime({ event: 'runtime.started', level: 'info' });
   runtime = new RuntimeBridge((event) => {
     if (!state.acceptsEvent(event)) return;
+    if (event.type === 'skill-draft-proposed') {
+      try {
+        if (state.getTask(event.taskId).status === 'running') {
+          stageSkillDraft(store, event.taskId, event.draft, isBundledSkill);
+          publish({ type: 'skill-library-changed' });
+        }
+      } catch { /* Malformed, late, or duplicate drafts do not enter the library or logs. */ }
+      return;
+    }
     if (event.type === 'host-status') debugDiagnostics.write({ event: `ssh.${event.status}`, level: 'info' });
     if (event.type === 'terminal-command') debugReplay?.terminalCommand(event);
     if (event.type === 'terminal-command' || event.type === 'terminal-data' || event.type === 'terminal-state') references.record(event);

@@ -51,7 +51,7 @@ async function checkPreservedWorkspace() {
   await screenshot('ssh-connected.png');
 
   await page.getByRole('button', { name: '文件', exact: true }).click();
-  await page.getByRole('button', { name: /service 文件夹/ }).click();
+  await page.getByRole('button', { name: /service 文件夹/ }).dblclick();
   const pathInput = page.getByRole('textbox', { name: '远程目录' });
   await page.getByRole('button', { name: /service 文件夹/ }).waitFor();
   await pathInput.fill('./尚未提交的路径');

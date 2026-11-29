@@ -3,6 +3,8 @@ import type { AppSnapshot, ModelProfileDraft, ModelProviderSettings, ModelProvid
 import { errorMessage, inlineError } from './error-presentation.js';
 import { ShortcutSettings } from './shortcut-settings.js';
 import { DebugSettings } from './debug-settings.js';
+import { SkillsSettings } from './extension-settings.js';
+import { McpSettings } from './mcp-settings.js';
 import { Button, MenuSurface } from './ui/index.js';
 import { useMenuAnchor } from './composer-controls.js';
 import { Icon } from './ui-helpers.js';
@@ -10,7 +12,7 @@ import { useTheme } from './theme-store.js';
 import styles from './model-settings.module.css';
 
 type Profile = AppSnapshot['profile'];
-type Section = 'api' | 'subscription' | 'review' | 'budget' | 'shortcuts' | 'appearance' | 'debug';
+type Section = 'api' | 'subscription' | 'review' | 'budget' | 'shortcuts' | 'appearance' | 'debug' | 'skills' | 'mcp';
 type Destination = { section: Section } | { providerId: string } | { close: true } | { externalAction(): void };
 type NavigationGuard = (next: () => void) => void;
 type Feedback = { kind: 'success' | 'error'; text: string } | null;
@@ -20,11 +22,11 @@ interface ProviderConfiguration { providerId: string; saved: ModelProviderSettin
 function message(error: unknown): string { return inlineError(error); }
 
 /** Credentials are write-only: renderer receives configuration status, never saved keys. */
-export function ModelSettingsDialog({ current, close, report, registerNavigationGuard }: {
-  current: Profile; close(): void; report(value: string): void;
+export function ModelSettingsDialog({ current, initialSection, close, report, registerNavigationGuard }: {
+  current: Profile; initialSection?: 'skills' | 'mcp'; close(): void; report(value: string): void;
   registerNavigationGuard?(guard: NavigationGuard | null): void;
 }): React.JSX.Element {
-  const [section, setSection] = useState<Section>('api');
+  const [section, setSection] = useState<Section>(initialSection ?? 'api');
   const [providers, setProviders] = useState<ModelProviderView[]>([]);
   const [providerId, setProviderId] = useState('');
   const [configuration, setConfiguration] = useState<ProviderConfiguration | null>(null);
@@ -239,9 +241,9 @@ export function ModelSettingsDialog({ current, close, report, registerNavigation
     finally { setBusy(null); }
   }
 
-  return <section className={styles.page} aria-label="模型设置" aria-busy={busy !== null}>
+  return <section className={styles.page} aria-label="设置" aria-busy={busy !== null}>
     <header className={styles.header}>
-      <div><p className={styles.eyebrow}>偏好设置</p><h1>模型设置</h1></div>
+      <div><p className={styles.eyebrow}>偏好设置</p><h1>{section === 'skills' || section === 'mcp' ? '扩展设置' : '模型设置'}</h1></div>
       <Button disabled={busy !== null} onClick={() => requestNavigation({ close: true })}>
         <span aria-hidden="true">←</span> 返回终端
       </Button>
@@ -250,6 +252,7 @@ export function ModelSettingsDialog({ current, close, report, registerNavigation
       {([{ id: 'api', label: 'API Key', icon: 'key' }, { id: 'subscription', label: '模型订阅 · 未开放', icon: 'subscription' },
         { id: 'review', label: 'AI 审核', icon: 'shield' }, { id: 'budget', label: '出站限制', icon: 'gauge' },
         { id: 'shortcuts', label: '快捷键', icon: 'keyboard' }, { id: 'appearance', label: '外观', icon: 'theme' },
+        { id: 'skills', label: 'Skills', icon: 'shield' }, { id: 'mcp', label: 'MCP', icon: 'gauge' },
         { id: 'debug', label: '调试', icon: 'gauge' }] as const).map((item) =>
         <button key={item.id} id={`model-tab-${item.id}`} type="button" role="tab" aria-selected={section === item.id}
           aria-controls={`model-panel-${item.id}`} disabled={busy !== null} className={styles.sectionTab}
@@ -388,6 +391,8 @@ export function ModelSettingsDialog({ current, close, report, registerNavigation
     {section === 'shortcuts' && <ShortcutSettings report={callback.current.report} />}
 
     {section === 'appearance' && <AppearanceSettings />}
+    {section === 'skills' && <SkillsSettings />}
+    {section === 'mcp' && <McpSettings />}
     {section === 'debug' && <div className={styles.detail} role="tabpanel" id="model-panel-debug" aria-labelledby="model-tab-debug">
       <DebugSettings report={callback.current.report} />
     </div>}
@@ -398,7 +403,9 @@ export function ModelSettingsDialog({ current, close, report, registerNavigation
           : section === 'budget' ? '出站限制立即生效，覆盖所有任务与本机全部模型请求。'
             : section === 'shortcuts' ? '快捷键保存在本机，更改立即生效。'
               : section === 'appearance' ? '外观偏好保存在本机，更改立即生效。'
-                : section === 'debug' ? '诊断开关立即生效，退出应用后重置。' : '当前版本不提供订阅登录。'}</p>
+                : section === 'debug' ? '诊断开关立即生效，退出应用后重置。'
+                  : section === 'skills' ? '技能不能改变审核、凭据或主机授权。'
+                    : section === 'mcp' ? '只有点击发现工具才会连接；对话调用尚未开放。' : '当前版本不提供订阅登录。'}</p>
       <Button disabled={busy !== null} onClick={() => requestNavigation({ close: true })}>返回</Button>
       {section === 'api' && <Button variant="primary" disabled={busy !== null || !validApi}
         onClick={() => void saveApi()}>{busy === 'save' ? '保存中…' : '保存为默认'}</Button>}

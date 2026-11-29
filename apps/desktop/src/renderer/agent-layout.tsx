@@ -3,6 +3,7 @@ import { WorkspaceSlot } from './workspace-dock.js';
 import { HostTree } from './host-tree.js';
 import { TerminalDrawer } from './terminal-drawer.js';
 import { AuxPanel } from './aux-panel.js';
+import { AgentPageTabs } from './agent-page-tabs.js';
 import { Icon, reviewLabel, statusLabel } from './ui-helpers.js';
 import type { LayoutProps } from './layout-props.js';
 import { PanelSurface, Pill } from './ui/index.js';
@@ -16,8 +17,9 @@ import sharedStyles from './ui.module.css';
  */
 export function AgentLayout({ connecting, appVersion, navigate, connectHost, disconnect, closeTab,
   quoteTerminal, openHostDialog, reportTerminalError, hostActions, conversationActions }: LayoutProps): React.JSX.Element {
-  const { snapshot, activeHostId, selectedConversationId, settingsOpen, drawerOpen, layoutMode } = useUi();
+  const { snapshot, activeHostId, selectedConversationId, settingsOpen, drawerOpen, layoutMode, activeTabId, tabs } = useUi();
   const conversation = snapshot?.conversations.find((item) => item.id === selectedConversationId);
+  const editing = tabs.some((tab) => tab.id === activeTabId && tab.kind === 'file-editor');
   const activeHost = snapshot?.hosts.find((host) => host.id === activeHostId);
   return <div className={`${styles.shell} ${sharedStyles.mode}`} data-mode="agent" hidden={layoutMode !== 'agent'}>
     <div className={styles.row}>
@@ -25,7 +27,7 @@ export function AgentLayout({ connecting, appVersion, navigate, connectHost, dis
         openHostDialog={openHostDialog} hostActions={hostActions} conversationActions={conversationActions} />
       <PanelSurface as="main" className={styles.workspace}>
         <WorkspaceSlot id="agent-settings" hidden={!settingsOpen} />
-        <header className={styles.topbar} hidden={settingsOpen}>
+        <header className={styles.topbar} hidden={settingsOpen || editing}>
           <span className={styles.crumb} title={conversation?.goal}>
             <span>{activeHost ? activeHost.label : '自由对话'}</span>
             <Icon name="chevron" size={11} />
@@ -38,9 +40,11 @@ export function AgentLayout({ connecting, appVersion, navigate, connectHost, dis
           {conversation && <button type="button" title="查看执行详情" onClick={() => useUi.getState().openReport(conversation.id)}><Icon name="plan" size={13} />详情</button>}
           <button aria-pressed={drawerOpen} onClick={() => useUi.getState().toggleDrawer()}><Icon name="terminal" size={14} />终端</button>
         </header>
-        <WorkspaceSlot id="agent-chat" className={`${styles.stream} ${panelStyles.panel}${!conversation ? ` ${styles.newThread}` : ''}`} hidden={settingsOpen} />
+        <AgentPageTabs closeTab={closeTab} navigate={navigate} />
+        <WorkspaceSlot id="agent-editor" hidden={settingsOpen || !editing} />
+        <WorkspaceSlot id="agent-chat" className={`${styles.stream} ${panelStyles.panel}${!conversation ? ` ${styles.newThread}` : ''}`} hidden={settingsOpen || editing} />
       </PanelSurface>
-      <AuxPanel closeTab={closeTab} />
+      <AuxPanel />
     </div>
     <TerminalDrawer hidden={settingsOpen || !drawerOpen} quoteTerminal={quoteTerminal} disconnect={disconnect} closeTab={closeTab} connectHost={connectHost} reportTerminalError={reportTerminalError} />
   </div>;

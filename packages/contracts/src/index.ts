@@ -453,7 +453,10 @@ export interface ExecutionView {
 
 export { sharesHostRiskDomain, type HostRiskBindingView } from './host-risk.js';
 
+export type { SubagentView } from './subagent.js';
+
 export interface AppSnapshot {
+  subagents?: import('./subagent.js').SubagentView[];
   hostRiskBindings?: import('./host-risk.js').HostRiskBindingView[];
   agentActivity?: Record<string, import('./agent-lifecycle.js').AgentActivityView>;
   queuedInputs?: import('./conversation-input.js').ConversationInputView[];
@@ -505,6 +508,9 @@ export interface HostCapabilityProfile {
 }
 
 export type AppEvent =
+  | { type: 'skill-draft-proposed'; taskId: string; draft: import('./skills.js').SkillDraftInput }
+  | { type: 'skill-library-changed' }
+  | { type: 'subagent-run'; taskId: string; value: import('./subagent.js').SubagentView }
   | { type: 'agent-lifecycle'; taskId: string; value: import('./agent-lifecycle.js').AgentLifecycleObservation }
   | { type: 'terminal-cwd'; terminalId: string; directory: string; updatedAt: number }
   | { type: 'host-capability-observed'; value: HostCapabilityProfile }
@@ -545,7 +551,28 @@ export interface StoredLayoutSettings { mode: 'ssh' | 'agent' }
 export type DebugReplayAction = 'status' | 'enable' | 'disable' | 'read' | 'clear';
 export interface DebugReplayView { enabled: boolean; file: string; error?: string; text?: string }
 
+export type { SkillDraftDecision, SkillDraftInput, SkillDraftView, SkillDocumentView, SkillSelection, SkillView, SkillWrite } from './skills.js';
+export type { McpConnectorDraft, McpConnectorView, McpSettingsAction, McpToolView } from './mcp.js';
+
+export type { ManualFileOpenResult, ManualFilePath, ManualFileRequest, ManualFileSave, ManualFileUnavailableReason, ManualFileView } from './manual-file.js';
+
 export interface DesktopAPI {
+  downloadManualFile(input: import('./manual-file.js').ManualFilePath): Promise<boolean>;
+  openManualFile(input: import('./manual-file.js').ManualFilePath): Promise<import('./manual-file.js').ManualFileOpenResult>;
+  saveManualFile(input: import('./manual-file.js').ManualFileSave): Promise<void>;
+  closeManualFile(id: string): Promise<void>;
+  changeManualFile(input: import('./manual-file.js').ManualFileRequest): Promise<boolean>;
+  stopSubagent(taskId: string, id: string): Promise<void>;
+  previewMcpConfig(text: string): Promise<import('./mcp.js').McpConnectorDraft[]>;
+  listMcpConnectors(): Promise<import('./mcp.js').McpConnectorView[]>;
+  updateMcpSettings(action: import('./mcp.js').McpSettingsAction): Promise<import('./mcp.js').McpConnectorView[]>;
+  pickSkillImport(kind: 'file' | 'directory'): Promise<import('./skills.js').SkillDraftInput | null>;
+  readSkill(input: import('./skills.js').SkillSelection): Promise<import('./skills.js').SkillDocumentView>;
+  writeSkill(input: import('./skills.js').SkillWrite): Promise<void>;
+  listSkillDrafts(): Promise<import('./skills.js').SkillDraftView[]>;
+  decideSkillDraft(input: import('./skills.js').SkillDraftDecision): Promise<void>;
+  listSkills(): Promise<import('./skills.js').SkillView[]>;
+  setSkillEnabled(selection: import('./skills.js').SkillSelection, enabled: boolean): Promise<void>;
   debugDiagnostics(action: import('./debug-diagnostics.js').DebugDiagnosticsAction): Promise<import('./debug-diagnostics.js').DebugDiagnosticsView>;
   debugReplay(action: DebugReplayAction): Promise<DebugReplayView>;
   openReferenceDraft(scope: import('./message-content.js').ReferenceDraftScope): Promise<string>;

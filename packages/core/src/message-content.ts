@@ -4,7 +4,7 @@ export interface ReferenceInfo {
   generation?: number; command?: string; capturedAt: number; running?: boolean; exitCode?: number; summarized?: boolean;
 }
 export type MessagePart = { type: 'text'; text: string } | { type: 'reference'; instanceId?: string; reference: ReferenceInfo; content?: string };
-export interface MessageDocument { requestId: string; parts: MessagePart[] }
+export interface MessageDocument { requestId: string; parts: MessagePart[];  skills?: { id: string; version: number; digest: string }[] }
 export interface ReferenceBody { reference: ReferenceInfo; original: string; summary?: string }
 export interface ContentModelPort {
   contextWindow: number; reserveTokens: number;

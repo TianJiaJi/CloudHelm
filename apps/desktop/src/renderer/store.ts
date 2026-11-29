@@ -1,10 +1,11 @@
 import { create } from 'zustand';
 import { forgetConversationDrafts } from './reference-drafts.js';
-import type { AppEvent, AppSnapshot, ModelChoice, TaskView, TerminalViewState } from '@cloudhelm/contracts';
+import type { AppEvent, AppSnapshot, ManualFileView, ModelChoice, TaskView, TerminalViewState } from '@cloudhelm/contracts';
 
 export interface TerminalTab extends TerminalViewState { buffer: string; offset: number }
 export type WorkspaceTab = { id: string; kind: 'terminal'; terminalId: string; hostId: string }
   | { id: string; kind: 'files'; hostId: string }
+  | { id: string; kind: 'file-editor'; hostId: string; file: ManualFileView; dirty: boolean; saving: boolean }
   | { id: string; kind: 'report'; conversationId: string; hostId: string | null };
 
 interface UiState {
@@ -12,6 +13,7 @@ interface UiState {
   terminals: Record<string, TerminalTab>;
   tabs: WorkspaceTab[];
   activeTabId: string | null;
+  fileRevisions: Record<string, number>;
   activeHostId: string | null;
   selectedConversationId: string | null;
   conversationSelection: Record<string, string | null>;
@@ -19,6 +21,7 @@ interface UiState {
   agentPanelOpen: boolean;
   agentPanelWidth: number;
   settingsOpen: boolean;
+  settingsSection?: 'skills' | 'mcp';
   layoutMode: 'ssh' | 'agent';
   drawerOpen: boolean;
   drawerHeight: number;
@@ -27,12 +30,15 @@ interface UiState {
   applyEvent(event: AppEvent): void;
   openTerminal(id: string): void;
   openFiles(hostId: string): void;
+  openFileEditor(hostId: string, file: ManualFileView): void;
+  setFileEditorStatus(id: string, change: Partial<{ dirty: boolean; saving: boolean }>): void;
+  refreshFiles(hostId: string): void;
   openReport(conversationId: string): void;
   selectTab(id: string): void;
   closeTab(id: string): void;
   selectConversation(id: string): void;
   newConversation(hostId: string | null): void;
-  setSettingsOpen(open: boolean): void;
+  setSettingsOpen(open: boolean, section?: 'skills' | 'mcp'): void;
   toggleAgentPanel(): void;
   setAgentPanelWidth(width: number): void;
   setLayoutMode(mode: 'ssh' | 'agent'): void;
@@ -62,8 +68,11 @@ function tabSelection(state: UiState, tab: WorkspaceTab | undefined): Partial<Ui
 
 function closeTab(state: UiState, id: string): Partial<UiState> {
   const index = state.tabs.findIndex((tab) => tab.id === id);
+  const closed = state.tabs[index];
   const tabs = state.tabs.filter((tab) => tab.id !== id);
-  return { tabs, ...(state.activeTabId === id ? tabSelection(state, tabs[Math.min(index, tabs.length - 1)]) : {}), settingsOpen: state.settingsOpen };
+  const next = (closed?.kind === 'file-editor' ? tabs.find((tab) => tab.kind === 'files' && tab.hostId === closed.hostId) : undefined)
+    ?? tabs[Math.min(index, tabs.length - 1)];
+  return { tabs, ...(state.activeTabId === id ? tabSelection(state, next) : {}), settingsOpen: state.settingsOpen };
 }
 
 function projectSnapshot(state: UiState, snapshot: AppSnapshot): Partial<UiState> {
@@ -89,7 +98,7 @@ function updateConversation(state: UiState, id: string, change: Partial<TaskView
 
 export const useUi = create<UiState>((set) => ({
   snapshot: null, terminals: {}, tabs: [], activeTabId: null, activeHostId: null, selectedConversationId: null,
-  conversationSelection: {}, currentRequests: {}, agentPanelOpen: true, agentPanelWidth: 400, settingsOpen: false,
+  conversationSelection: {}, currentRequests: {}, fileRevisions: {}, agentPanelOpen: true, agentPanelWidth: 400, settingsOpen: false,
   // The preload resolved the persisted layout before first paint; mirror it.
   layoutMode: typeof document !== 'undefined' && document.documentElement.dataset.layout === 'agent' ? 'agent' : 'ssh',
   drawerOpen: false, drawerHeight: 260, auxPanelWidth: 440,
@@ -182,6 +191,17 @@ export const useUi = create<UiState>((set) => ({
     const tab: WorkspaceTab = { id: `files:${hostId}`, kind: 'files', hostId };
     return { tabs: state.tabs.some((item) => item.id === tab.id) ? state.tabs : [...state.tabs, tab], ...tabSelection(state, tab) };
   }),
+  openFileEditor: (hostId, file) => set((state) => {
+    const existing = state.tabs.find((item) => item.kind === 'file-editor' && item.hostId === hostId && item.file.path === file.path);
+    if (existing) {
+      void window.cloudhelm.closeManualFile(file.id).catch(() => {});
+      return tabSelection(state, existing);
+    }
+    const tab: WorkspaceTab = { id: `editor:${file.id}`, kind: 'file-editor', hostId, file, dirty: false, saving: false };
+    return { tabs: [...state.tabs, tab], ...tabSelection(state, tab) };
+  }),
+  setFileEditorStatus: (id, change) => set((state) => ({ tabs: state.tabs.map((tab) => tab.kind === 'file-editor' && tab.id === id ? { ...tab, ...change } : tab) })),
+  refreshFiles: (hostId) => set((state) => ({ fileRevisions: { ...state.fileRevisions, [hostId]: (state.fileRevisions[hostId] ?? 0) + 1 } })),
   openReport: (conversationId) => set((state) => {
     const conversation = state.snapshot?.conversations.find((item) => item.id === conversationId);
     if (!conversation) return {};
@@ -201,7 +221,7 @@ export const useUi = create<UiState>((set) => ({
   newConversation: (hostId) => set((state) => ({ selectedConversationId: null, activeHostId: hostId,
     activeTabId: hostId === state.activeHostId ? state.activeTabId : null,
     conversationSelection: { ...state.conversationSelection, [hostKey(hostId)]: null }, agentPanelOpen: true })),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSettingsOpen: (settingsOpen, settingsSection) => set({ settingsOpen, settingsSection }),
   toggleAgentPanel: () => set((state) => ({ agentPanelOpen: !state.agentPanelOpen })),
   setAgentPanelWidth: (width) => set({ agentPanelWidth: Math.max(330, Math.min(620, width)) }),
   setLayoutMode: (mode) => {

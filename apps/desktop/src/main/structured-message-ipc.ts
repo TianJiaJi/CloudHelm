@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { registerReferenceDraftIpc } from './reference-draft-ipc.js';
 import { materializeMessage } from './materialize-message.js';
+import { resolveSelectedSkills } from './skill-settings.js';
 import { ipcMain } from 'electron';
 import type { SqliteStore } from '@cloudhelm/adapters';
 import type { ConversationStart, MessageDocument, ReferenceBody, StructuredSend, TaskView } from '@cloudhelm/contracts';
@@ -82,6 +83,10 @@ export function registerStructuredMessageIpc({ state, store, runtime, references
     store.put('message-receipts', id, receipt);
     try {
       const task = input.conversationId ? state.getTask(input.conversationId) : undefined;
+      const skill = resolveSelectedSkills(store, input.document.skills);
+      if (skill && (!input.document.parts.some((part) => part?.type === 'text' && typeof part.text === 'string' && part.text.trim())
+        || input.queueMode !== undefined || (task && state.snapshot().execution?.[task.id]?.model === 'running')))
+        throw new Error('带技能的消息需要输入任务，并在当前轮结束后单独发送');
       const hostId = task?.hostIds[0] ?? input.hostId;
       if (task && (task.hostIds.length > 1 || (task.hostIds[0] ?? null) !== input.hostId)) throw new Error('目标主机与对话不一致');
       const draftScope = { conversationId: input.conversationId, hostId: input.hostId };
@@ -112,11 +117,11 @@ export function registerStructuredMessageIpc({ state, store, runtime, references
         if (!job.dispatching) assertDraft();
         if (task) assertConversationAvailable?.(task.id);
         const current = task ? state.conversationProfile(state.getTask(task.id)) : state.runtimeProfile(input.model);
-        return controlBinding() === boundControl && hostBinding(hostId ? [state.getHost(hostId)] : []) === boundHosts && current.provider === profile.provider && current.modelId === profile.modelId
+        return (!skill || skill.current()) && controlBinding() === boundControl && hostBinding(hostId ? [state.getHost(hostId)] : []) === boundHosts && current.provider === profile.provider && current.modelId === profile.modelId
           && current.credentialRevision === profile.credentialRevision && current.baseUrl === profile.baseUrl
           && current.apiKey === profile.apiKey && current.contextWindow === profile.contextWindow && current.maxTokens === profile.maxTokens;
       };
-      const document: MessageDocument = { requestId: id, parts };
+      const document: MessageDocument = { requestId: id, parts, ...(skill && { skills: skill.refs }) };
       if (task) {
         // Genuine input owns its candidate round before any history compaction.
         // The durable pending-input marker prevents the old answer closing it.
@@ -128,8 +133,9 @@ export function registerStructuredMessageIpc({ state, store, runtime, references
       if (input.localSelectionTokens.length && !previewSelections) throw new Error('本地资料授权预览不可用');
       const scopes = previewSelections?.(input.localSelectionTokens) ?? [];
       const prepared = await runtime.call<{ text: string; intent?: string; bodies: ReferenceBody[]; document: MessageDocument; preparedContext?: PreparedContext }>({ method: 'prepare-message',
-        requestId: id, taskId: task?.id, document, bodies, profile, localScopes: scopes, hosts });
+        requestId: id, taskId: task?.id, document, bodies, profile, localScopes: scopes, hosts, ...(skill && { skillContext: skill.context }) });
       if (job.canceled) throw new Error('已取消发送，草稿已保留');
+      if (skill && !skill.current()) throw new Error('技能已停用，请重新选择');
       if (!job.current()) throw new Error('模型已变化，请重新发送以核对容量');
       if (task && (!prepared?.preparedContext?.revision || !prepared.preparedContext.beforeRevision)) throw new Error('准备版本确认不可用，消息未投递');
       store.commitReferencePreparation(id, { ...receipt, state: 'dispatching' }, prepared.bodies);

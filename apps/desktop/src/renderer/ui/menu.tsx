@@ -96,7 +96,9 @@ export function MenuSurface({ anchor, positionAnchor, label, children, close, re
       if (editingSearch && !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
-      const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'));
+      const scope = (event.target as Element).closest('[role="menu"]') ?? event.currentTarget;
+      const items = Array.from(scope.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'))
+        .filter((item) => item.closest('[role="menu"]') === scope);
       if (!items.length) return;
       const current = items.indexOf(document.activeElement as HTMLElement);
       const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1

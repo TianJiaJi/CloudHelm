@@ -40,6 +40,7 @@ export function SshLayout({ connecting, appVersion, navigate, connectHost, disco
 
   function tabLabel(tab: WorkspaceTab): string {
     if (tab.kind === 'files') return `${hostName(tab.hostId)} · 文件`;
+    if (tab.kind === 'file-editor') return tab.file.path.split('/').at(-1) ?? tab.file.path;
     if (tab.kind === 'report') return 'AI 对话详情';
     const terminal = terminals[tab.terminalId];
     return `${hostName(tab.hostId)}${terminal && snapshot ? ` · ${terminalPresentation(terminal, snapshot).label}` : ''}`;
@@ -85,7 +86,7 @@ export function SshLayout({ connecting, appVersion, navigate, connectHost, disco
         onContextMenu={(event) => openContextMenu(event, tabActions(tab), `${tabLabel(tab)} 标签操作`)}
         onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
         onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); event.stopPropagation(); navigate(() => closeTab(tab)); } }}>
-        <button className={styles.tabSelect} aria-current={activeTabId === tab.id && !settingsOpen ? 'page' : undefined} title={tab.kind === 'terminal' && terminals[tab.terminalId] && snapshot ? terminalPresentation(terminals[tab.terminalId]!, snapshot).title : tabLabel(tab)} onClick={() => navigate(() => useUi.getState().selectTab(tab.id))}><Icon name={tab.kind === 'terminal' ? 'terminal' : tab.kind === 'files' ? 'folder' : 'chat'} size={14} /><span>{tabLabel(tab)}</span></button>
+        <button className={styles.tabSelect} aria-current={activeTabId === tab.id && !settingsOpen ? 'page' : undefined} title={tab.kind === 'terminal' && terminals[tab.terminalId] && snapshot ? terminalPresentation(terminals[tab.terminalId]!, snapshot).title : tab.kind === 'file-editor' ? `${hostName(tab.hostId)} · ${tab.file.path}` : tabLabel(tab)} onClick={() => navigate(() => useUi.getState().selectTab(tab.id))}><Icon name={tab.kind === 'terminal' ? 'terminal' : tab.kind === 'files' ? 'folder' : tab.kind === 'file-editor' ? 'file' : 'chat'} size={14} /><span>{tabLabel(tab)}</span>{tab.kind === 'file-editor' && tab.dirty && <small aria-label="未保存">●</small>}</button>
         <button className={styles.tabClose} aria-label={`关闭 ${tabLabel(tab)}`} title="关闭标签" onClick={() => navigate(() => closeTab(tab))}><Icon name="close" size={12} /></button>
       </div>)}</div>{activeHost && <button title="新终端" aria-label="新终端" onClick={() => navigate(() => void connectHost(activeHost.id, true))}><Icon name="plus" /></button>}
         {!agentPanelOpen && <button className={styles.panelButton} title="展开 AI 助手" onClick={useUi.getState().toggleAgentPanel}><Icon name="chat" />AI 助手{pendingCount > 0 && <Badge>{pendingCount}</Badge>}</button>}</header>
@@ -103,7 +104,8 @@ export function SshLayout({ connecting, appVersion, navigate, connectHost, disco
         </>}
         <WorkspaceSlot id="ssh-terminal" />
       </div>
-      <WorkspaceSlot id="ssh-page" hidden={settingsOpen || !activeTab || activeTab.kind === 'terminal'} />
+      <WorkspaceSlot id="ssh-page" hidden={settingsOpen || (activeTab?.kind !== 'files' && activeTab?.kind !== 'report')} />
+      <WorkspaceSlot id="ssh-editor" hidden={settingsOpen || activeTab?.kind !== 'file-editor'} />
       {!settingsOpen && !activeTab && <div className={styles.empty}>
         <div className={styles.terminalArt} aria-hidden="true"><span className={styles.emptyGlyph}><Icon name="terminal" size={38} /></span></div>
         <span className={styles.eyebrow}>SSH / WORKSPACE</span>

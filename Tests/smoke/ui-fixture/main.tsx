@@ -32,9 +32,47 @@ let layout = { mode: sessionStorage.getItem('fixture-layout') === 'agent' ? 'age
 let diagnosticsRecording = false;
 let securityTracing = false;
 let detailedReplay = false;
+let skillEnabled = true;
+let publishedFixtureSkill = false;
+let draftDecided = false;
+const skillDraft = { id: 'checklist', description: '发布前检查', body: '先核对变更证据。', taskId: 'demo-task', digest: 'c'.repeat(64), expiresAt: Date.now() + 86400000 };
+let mcpConnectors: Awaited<ReturnType<DesktopAPI['listMcpConnectors']>> = [];
 const referenceBodies = new Map<string, ReferenceBody>();
 const api: DesktopAPI = {
   unreviewedSafety: false,
+  downloadManualFile: async (input) => { calls.push({ kind: 'download-manual-file', input }); return true; },
+  openManualFile: async ({ path }) => path.endsWith('sample.bin') ? { status: 'unavailable', reason: 'binary', path }
+    : { status: 'opened', file: { id: 'fixture-editor', path, text: 'hello\n', writable: true } },
+  saveManualFile: async (input) => { calls.push({ kind: 'save-manual-file', input }); },
+  closeManualFile: async () => {},
+  changeManualFile: async (input) => { calls.push({ kind: 'change-manual-file', input }); return true; },
+  pickSkillImport: async () => ({ id: 'imported-guide', description: '导入测试', body: '# Guide' }),
+  readSkill: async (input) => ({ ...input, description: '技能说明', enabled: true, body: '技能正文' }),
+  writeSkill: async (input) => { calls.push({ kind: 'write-skill', input }); },
+  stopSubagent: async (taskId, id) => { calls.push({ kind: 'stop-subagent', taskId, id }); },
+  listSkills: async () => [{ id: 'change-safety', version: 1, digest: 'f'.repeat(64), description: '远程变更操作的安全纪律', enabled: skillEnabled },
+    ...(publishedFixtureSkill ? [{ id: skillDraft.id, version: 1, digest: skillDraft.digest, description: skillDraft.description, enabled: true, source: 'agent' as const }] : [])],
+  listSkillDrafts: async () => draftDecided ? [] : [skillDraft],
+  decideSkillDraft: async (input) => {
+    if (input.id !== skillDraft.id || input.digest !== skillDraft.digest || input.taskId !== skillDraft.taskId || draftDecided) throw new Error('draft unavailable');
+    draftDecided = true; publishedFixtureSkill = input.approve;
+    emit({ type: 'skill-library-changed' });
+  },
+  setSkillEnabled: async (_selection, enabled) => { skillEnabled = enabled; },
+  previewMcpConfig: async (text) => [{ label: '资料库', endpoint: new URL(text).href }],
+  listMcpConnectors: async () => structuredClone(mcpConnectors),
+  updateMcpSettings: async (action) => {
+    calls.push({ kind: 'mcp-settings', action });
+    if (action.kind === 'add') mcpConnectors.push({ id: crypto.randomUUID(), ...action.draft, enabled: false, tools: [] });
+    else if (action.kind === 'remove') mcpConnectors = mcpConnectors.filter(({ id }) => id !== action.id);
+    else if (action.kind === 'discover') {
+      const connector = mcpConnectors.find(({ id }) => id === action.id)!;
+      connector.tools = [{ name: 'search', description: '查找资料', readOnlyHint: true, digest: 'f'.repeat(64), allowed: false }];
+    } else if (action.kind === 'allow') {
+      mcpConnectors.find(({ id }) => id === action.id)!.tools.find(({ name }) => name === action.name)!.allowed = action.enabled;
+    }
+    return structuredClone(mcpConnectors);
+  },
   debugDiagnostics: async (action) => {
     if (action === 'start' || action === 'stop') diagnosticsRecording = action === 'start';
     if (action === 'security-on' || action === 'security-off') securityTracing = action === 'security-on';
@@ -157,7 +195,7 @@ const api: DesktopAPI = {
     calls.push({ kind: 'sftp-upload', hostId, directory });
     return { status: 'finished', directory, files: [{ name: 'fixture.txt', status: 'uploaded' }], stopped: false };
   },
-  listRemote: async (id, path) => { calls.push({ kind: 'list-remote', id, path }); return [{ name: 'service', isDirectory: true, size: 0 }, { name: 'README.md', isDirectory: false, size: 512 }]; },
+  listRemote: async (id, path) => { calls.push({ kind: 'list-remote', id, path }); return [{ name: 'service', isDirectory: true, size: 0 }, { name: 'README.md', isDirectory: false, size: 512 }, { name: 'sample.bin', isDirectory: false, size: 32 }]; },
   decideApproval: async (id, approved) => { calls.push({ kind: 'approval', id, approved }); view.approvals = view.approvals.filter((item) => item.id !== id); sync(); },
   renewApproval: async (id) => {
     const approval = view.approvals.find((item) => item.id === id);

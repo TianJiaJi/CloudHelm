@@ -136,11 +136,22 @@ export function App(): React.JSX.Element {
   }
 
   async function closeTabNow(tab: WorkspaceTab): Promise<void> {
+    const latest = useUi.getState().tabs.find(({ id }) => id === tab.id);
+    if (latest?.kind === 'file-editor') {
+      if (latest.saving) throw new Error('请等待远程文件保存完成，再关闭标签。');
+      await window.cloudhelm.closeManualFile(latest.file.id);
+    }
     if (tab.kind === 'terminal') await window.cloudhelm.closeTerminal(tab.terminalId);
     useUi.getState().closeTab(tab.id);
   }
 
   function closeTab(tab: WorkspaceTab): void {
+    const latest = useUi.getState().tabs.find(({ id }) => id === tab.id) ?? tab;
+    if (latest.kind === 'file-editor' && latest.saving) { setError('请等待远程文件保存完成，再关闭标签。'); return; }
+    if (latest.kind === 'file-editor' && latest.dirty) {
+      setConfirmation({ title: '放弃未保存的修改？', message: latest.file.path, label: '放弃修改', action: () => closeTabNow(latest) });
+      return;
+    }
     if (!executingTerminal(tab)) { void capture(() => closeTabNow(tab), setError); return; }
     setConfirmation({ title: '断开正在运行的 AI 终端？',
       message: '关闭这个标签会断开真实 SSH 会话。远端进程不一定停止，当前操作的结果可能需要重新核验。你也可以先点击“停止”，等待命令退出。',
@@ -150,11 +161,15 @@ export function App(): React.JSX.Element {
   function closeTabs(targets: WorkspaceTab[]): void {
     if (!targets.length) return;
     const risky = targets.filter((tab) => executingTerminal(tab));
+    const editors = useUi.getState().tabs.filter((tab) => tab.kind === 'file-editor' && targets.some(({ id }) => id === tab.id));
+    if (editors.some((tab) => tab.kind === 'file-editor' && tab.saving)) { setError('请等待远程文件保存完成，再关闭标签。'); return; }
+    const dirty = editors.filter((tab) => tab.kind === 'file-editor' && tab.dirty).length;
     const close = async (): Promise<void> => { for (const tab of targets) await closeTabNow(tab); };
-    if (!risky.length) { void capture(close, setError); return; }
+    if (!risky.length && !dirty) { void capture(close, setError); return; }
     setConfirmation({ title: `关闭 ${targets.length} 个标签？`,
-      message: `其中 ${risky.length} 个 AI 终端正在执行命令。关闭会断开真实 SSH 会话，远端进程不一定停止，结果可能需要重新核验。`,
-      label: '断开并关闭', action: close });
+      message: [dirty ? `${dirty} 个文件有未保存的修改。关闭将放弃这些修改。` : '',
+        risky.length ? `${risky.length} 个 AI 终端正在执行命令。关闭会断开 SSH，远端进程不一定停止。` : ''].filter(Boolean).join(' '),
+      label: '确认关闭', action: close });
   }
 
   function cycleTab(step: number): void {
@@ -287,7 +302,7 @@ export function App(): React.JSX.Element {
     <WorkspaceDock>
       <SshLayout {...layoutProps} />
       <AgentLayout {...layoutProps} />
-      <WorkspaceSurfaces connectHost={connectHost} quoteTerminal={quoteTerminal} setError={setError} reportTerminal={reportTerminal}
+      <WorkspaceSurfaces connectHost={connectHost} quoteTerminal={quoteTerminal} closeTab={closeTab} setError={setError} reportTerminal={reportTerminal}
         reportConversationError={reportConversationError} hiddenInputs={hiddenInputs} registerNavigationGuard={registerNavigationGuard}
         openInput={(id) => setHiddenInputs((items) => items.filter((item) => item !== id))} />
     </WorkspaceDock>

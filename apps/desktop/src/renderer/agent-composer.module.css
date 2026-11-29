@@ -27,4 +27,9 @@
 .attachments button { padding: 1px; }
 .composerWrap > p { font-size: 10px; line-height: 16px; margin: 5px 2px; }
 .composerWrap > p:empty { display: none; }
+.cascadeRoot.cascadeRoot { overflow: visible; }
+.cascadeRoot button[aria-expanded=true] { background: var(--hover, var(--accentSoft)); }
+.flyout { position: fixed; box-sizing: border-box; max-height: calc(100vh - 16px); overflow: auto; padding: 5px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel); box-shadow: var(--shadow-2); color: var(--text); }
+.skillSearch { display: block; box-sizing: border-box; width: calc(100% - 8px); margin: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--canvas); color: var(--text); }
+.skillMenuHint { padding-inline: 8px; font-size: 12px; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .composer { transition: none; } }

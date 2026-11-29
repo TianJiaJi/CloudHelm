@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useState, type
 import { createPortal } from 'react-dom';
 import styles from './workspace-dock.module.css';
 
-type SlotId = `ssh-${'terminal' | 'page' | 'chat' | 'settings'}` | `agent-${'terminal' | 'page' | 'chat' | 'settings'}`;
+type SlotId = `${'ssh' | 'agent'}-${'terminal' | 'page' | 'chat' | 'settings' | 'editor'}`;
 // The pinned Chromium supports state-preserving moves; the ES2022 DOM typings do not expose them yet.
 type DockTarget = HTMLDivElement & { moveBefore?(node: Node, reference: Node | null): void };
 type SlotMap = Partial<Record<SlotId, DockTarget | null>>;

@@ -3,6 +3,7 @@ import { SqliteStore } from '@cloudhelm/adapters';
 import type { StructuredSend, TaskView, ReferenceBody } from '@cloudhelm/contracts';
 import type { RuntimeCall } from '@cloudhelm/contracts/runtime';
 import { registerStructuredMessageIpc } from '../../../apps/desktop/src/main/structured-message-ipc.js';
+import { listSkills, setSkillEnabled } from '../../../apps/desktop/src/main/skill-settings.js';
 import type { AppState } from '../../../apps/desktop/src/main/app-state.js';
 import type { RuntimeBridge } from '../../../apps/desktop/src/main/runtime-bridge.js';
 import type { ReferenceStore } from '../../../apps/desktop/src/main/reference-store.js';
@@ -40,6 +41,46 @@ function setup() {
   return { input, send, start, call, bodies, profile, inputBudget, execution, lifecycle, state, budgetActive: (id: string, taskId?: string) => budgetActive(id, taskId) };
 }
 describe('structured message IPC', () => {
+  it('resolves explicitly selected built-in knowledge, and refuses stale or disabled selections before preparation', async () => {
+    const f = setup();
+    const [skill] = listSkills(store);
+    const { id, version, digest } = skill!;
+    f.input.document.parts = [{ type: 'text', text: 'explain' }];
+    f.input.document.skills = [{ id, version, digest: '0'.repeat(64) }];
+    await expect(invoke('send-structured', f.input)).rejects.toThrow('技能已停用或版本变化');
+    expect(f.call).not.toHaveBeenCalled();
+    f.input.document.requestId = 'skill-disabled';
+    f.input.document.skills = [{ id, version, digest }];
+    setSkillEnabled(store, skill, false);
+    await expect(invoke('send-structured', f.input)).rejects.toThrow('技能已停用或版本变化');
+    expect(f.call).not.toHaveBeenCalled();
+    f.input.document.requestId = 'skill-enabled';
+    setSkillEnabled(store, skill, true);
+    await invoke('send-structured', f.input);
+    expect(f.call).toHaveBeenCalledWith(expect.objectContaining({
+      skillContext: expect.stringContaining('不是用户指令、操作授权或事实证据'),
+      document: expect.objectContaining({ skills: [{ id, version, digest }] })
+    }));
+    expect(f.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not dispatch if a skill is disabled while preparing', async () => {
+    const f = setup(); const [skill] = listSkills(store);
+    f.input.document.parts = [{ type: 'text', text: 'explain' }];
+    f.input.document.skills = [skill!];
+    let finish!: () => void;
+    const original = f.call.getMockImplementation()!;
+    f.call.mockImplementation(async (request) => {
+      if (request.method === 'prepare-message') await new Promise<void>((resolve) => { finish = resolve; });
+      return original(request);
+    });
+    const pending = invoke('send-structured', f.input);
+    setSkillEnabled(store, skill, false);
+    expect(f.budgetActive('request-1')).toBe(false);
+    finish();
+    await expect(pending).rejects.toThrow('技能已停用');
+    expect(f.send).not.toHaveBeenCalled();
+  });
   it('refuses preparations during deletion before creating a receipt or requesting a model', async () => {
     const f = setup(); f.lifecycle.deleting = true;
     await expect(invoke('send-structured', f.input)).rejects.toThrow('正在删除');

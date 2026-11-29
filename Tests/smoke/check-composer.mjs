@@ -27,6 +27,60 @@ export async function checkComposer(page, screenshot) {
   await attachment.click();
   await attachments.waitFor({ state: 'hidden' });
 
+  await attachment.click();
+  const skillBranch = attachments.getByRole('menuitem', { name: '技能', exact: true });
+  const skills = page.getByRole('menu', { name: '选择技能' });
+  assert.equal(await skills.isVisible(), false, '+ opens only the first menu');
+  await skillBranch.hover();
+  await skills.waitFor();
+  assert.equal(await attachments.isVisible(), true, 'hover keeps the first menu open');
+  const base = await attachments.boundingBox(), side = await skills.boundingBox();
+  assert.ok(Math.abs(side.x + side.width - base.x) <= 2 || Math.abs(side.x - base.x - base.width) <= 2,
+    'submenu opens immediately beside the first menu');
+  const skillSearch = skills.getByRole('searchbox', { name: '搜索技能' });
+  await skillSearch.hover();
+  assert.equal(await skills.isVisible(), true, 'pointer can enter the side menu');
+  await skillSearch.fill('no-result');
+  await skills.getByText('没有可选技能').waitFor();
+  await skillSearch.fill('远程变更');
+  await skills.getByRole('menuitem', { name: 'change-safety' }).click();
+  const skillChip = page.getByRole('button', { name: '移除技能 change-safety' });
+  await skillChip.waitFor();
+  await skillChip.click();
+  await skillChip.waitFor({ state: 'hidden' });
+
+  await attachment.click();
+  await skillBranch.focus();
+  await skillBranch.press('ArrowRight');
+  await skillSearch.waitFor();
+  assert.equal(await skillSearch.evaluate((element) => document.activeElement === element), true, 'keyboard opens and focuses the flyout');
+  await skillSearch.press('Escape');
+  await skills.waitFor({ state: 'hidden' });
+  assert.equal(await attachments.isVisible(), true, 'Escape closes only the second menu');
+  assert.equal(await skillBranch.evaluate((element) => document.activeElement === element), true, 'Escape restores the parent row');
+  await skillBranch.press('ArrowRight');
+  await skills.getByRole('menuitem', { name: '管理技能' }).click();
+  const skillSettings = page.getByRole('tabpanel', { name: 'Skills' });
+  await skillSettings.getByText('checklist · AI 草案').click();
+  await skillSettings.getByText('先核对变更证据。').waitFor();
+  await skillSettings.getByRole('button', { name: '批准并发布' }).click();
+  await skillSettings.getByRole('heading', { name: /checklist.*AI 创建/u }).waitFor();
+  await page.getByRole('button', { name: '返回终端' }).click();
+  await skillSettings.waitFor({ state: 'hidden' });
+
+  await attachment.click();
+  await attachments.getByRole('menuitem', { name: 'MCP', exact: true }).hover();
+  await page.getByRole('menu', { name: 'MCP 操作' }).getByRole('menuitem', { name: 'MCP 设置' }).click();
+  const mcp = page.getByRole('tabpanel', { name: 'MCP' });
+  await mcp.getByLabel('连接器名称').fill('资料库');
+  await mcp.getByLabel('MCP HTTPS 地址').fill('https://docs.example.com/mcp');
+  await mcp.getByRole('button', { name: '添加连接器' }).click();
+  const connector = mcp.getByRole('region', { name: '资料库' });
+  await connector.getByRole('button', { name: '发现工具' }).click();
+  await connector.getByRole('checkbox', { name: '允许 search' }).check();
+  await page.getByRole('button', { name: '返回终端' }).click();
+  await mcp.waitFor({ state: 'hidden' });
+
   const trigger = page.getByRole('button', { name: /^对话模型/u });
   const menu = page.getByRole('menu', { name: '对话模型', exact: true });
   await trigger.click();
