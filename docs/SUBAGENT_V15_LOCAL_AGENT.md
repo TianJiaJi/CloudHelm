@@ -234,7 +234,8 @@ ask_main { question, options?, timeoutMinutes? }   // 默认 10 分钟，上限 
 
 ## 15. MCP 与 Skills 接入
 
-- 子代理自动获得**已发布且启用**的 CloudHelm Skills（物化为 workspace `skills/<name>/SKILL.md` + `loadSkillsFromDir({includeDefaults:false})`）与**设置中已启用**的 MCP server（`createMcpExtension`，仅 HTTPS，`reconnect:{maxRetries:0}`）。对"自由组合"哲学是回归而非放宽（已评审接受）。
+- 子代理自动获得**已发布且启用**的 CloudHelm Skills（物化为 workspace `skills/<id>/SKILL.md`，经 DefaultResourceLoader `additionalSkillPaths` 注入——loader 内部等价于 `loadSkills({includeDefaults:false})` 只扫显式路径，`<available_skills>` 段随系统提示词自动生成）与**设置中已启用**的 MCP server（`createMcpExtension` inline factory，exposure `direct`、`autoEnableCodemode:false`，仅 HTTPS，`reconnect:{maxRetries:0}`）。对"自由组合"哲学是回归而非放宽（已评审接受）。
+- **快照推送**：主进程启动时与设置变更时（MCP 连接器、技能库任一变动）向 worker 推 `update-subagent-resources` RuntimeCall；worker 用 `validateSubagentResources`（core 校验权威，contracts 镜像类型测试钉死防漂移）复核后才装配会话。推送失败非致命：已 spawn 的子代理维持旧快照，下次变更或启动时重推。
 - **凭据字段审计**：MCP server 连接配置中的凭据字段（Authorization、token 等）不得出现在任何注入子代理模型的文本（系统提示词、available_skills、工具描述）——单测钉死。
 
 ## 16. 模型配置

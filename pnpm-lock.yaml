@@ -66,6 +66,9 @@ importers:
       '@earendil-works/pi-coding-agent':
         specifier: 1.6.0
         version: 1.6.0(@aws-sdk/credential-provider-node@3.972.84)(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(ws@8.22.0)
+      '@earendil-works/pi-mcp':
+        specifier: 1.6.0
+        version: 1.6.0
       '@playwright/test':
         specifier: 1.63.0
         version: 1.63.0

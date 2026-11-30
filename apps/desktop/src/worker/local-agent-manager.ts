@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { ReserveModelAttempt } from '@cloudhelm/adapters';
 import { createLocalAgentSession, subagentArtifactsDirectory, subagentMirrorText,
   type LocalAgentAction, type LocalAgentSession, type LocalAgentTurnResult } from '@cloudhelm/adapters';
-import type { SessionProfile } from '@cloudhelm/core';
+import type { SessionProfile, SubagentResourceSnapshot } from '@cloudhelm/core';
 import type { AppEvent, DelegateStatusResult, DelegateWaitResult, LocalScope, SubagentActionEvent,
   SubagentAgentKind, SubagentAgentRecord, SubagentAgentStatus, SubagentAnswerPayload, SubagentReceipt } from '@cloudhelm/contracts';
 import { hasJournalCredentials } from './journal-secrets.js';
@@ -54,6 +54,8 @@ export interface LocalAgentManagerConfig {
   localScopes(): readonly LocalScope[];
   /** Task download directory injected into the subagent prompt as read-only input. */
   downloadDirectory(): string | undefined;
+  /** Enabled MCP servers and published skills captured at spawn (v1.5 P8). */
+  resources(): SubagentResourceSnapshot;
   event(event: AppEvent): void;
   parentTurnActive(): boolean;
   /** Remote push channel; absent disables push_artifact entirely. */
@@ -303,6 +305,7 @@ export class LocalAgentManager {
           createSubagentAskMainTool((request) => this.askMain(agentId, request)),
           ...(pushTool ? [pushTool] : [])],
         reserve: this.config.reserve,
+        resources: this.config.resources(),
         assertActive: () => this.assertActive(entry),
         event: (action) => this.recordAction(entry, action),
         turnSettled: (result) => this.turnSettled(entry, result)

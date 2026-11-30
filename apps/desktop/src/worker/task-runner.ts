@@ -26,7 +26,7 @@ import { observeProgressTools } from './task-progress-observer.js';
 import { ActionRecorder } from '@cloudhelm/application';
 import { createJsonlSink, withActionRecording, type JobEventNotification } from './tool-action-hook.js';
 import { RequestBudgetError, PrivilegeError, privilegeGuidance, safeDiagnostic, type ConversationSession, type SessionStorage, type DiagnosticEvent, type OperationResult, type OperationExecutor, type OperationScope, type ScriptInspector } from '@cloudhelm/core';
-import type { LocalScope, OperationView, InterruptionSource, UserInterruption, PreauthorizationScope, PublishPackageView, ReviewMode, ResumeReason, SubagentAgentKind, SubagentAgentRecord, SubagentAnswerPayload, TaskStatus, TaskView } from '@cloudhelm/contracts';
+import type { LocalScope, OperationView, InterruptionSource, UserInterruption, PreauthorizationScope, PublishPackageView, ReviewMode, ResumeReason, SubagentAgentKind, SubagentAgentRecord, SubagentAnswerPayload, SubagentResourceSnapshot, TaskStatus, TaskView } from '@cloudhelm/contracts';
 import type { DelegateStatusResult, DelegateWaitResult } from '@cloudhelm/contracts';
 import { isActiveTaskStatus, mergeConnectionLosses } from '@cloudhelm/contracts';
 import type { RuntimeHost, RuntimeProfile } from '@cloudhelm/contracts/runtime';
@@ -48,6 +48,8 @@ import { WorkJournal } from './work-journal.js';
 import { LocalFileAccess } from './local-file-access.js';
 import { LogicalContextTracker, createSetDefaultCwdTool } from './logical-context.js';
 import { classifyConnectionLoss, connectionLossText } from './connection-loss.js';
+
+const EMPTY_SUBAGENT_RESOURCES: SubagentResourceSnapshot = { mcpServers: [], skills: [] };
 
 export class TaskRunner {
   private readonly elevationRoutes = new ElevationRouteMemory();
@@ -98,7 +100,8 @@ export class TaskRunner {
     private readonly verifyDefaultCwd?: (hostId: string, path: string) => Promise<{ canonical: string } | { failed: true }>,
     private readonly probeExec?: (hostId: string, command: string) => Promise<{ exitCode: number; output: string }>,
     private readonly fileIo?: RemoteFileIo,
-    private readonly subagentUpload?: SubagentPushUpload
+    private readonly subagentUpload?: SubagentPushUpload,
+    private readonly subagentResources?: () => SubagentResourceSnapshot
   ) {
     this.subagents = new SubagentTool({ taskId: task.id, assertActive: () => this.assertRemoteActive(),
       generation: () => this.requestGeneration(), profile: () => this.profile,
@@ -191,6 +194,7 @@ export class TaskRunner {
       hostExists: (hostId) => this.hosts.some((host) => host.id === hostId),
       localScopes: () => this.task.localScopes ?? [],
       downloadDirectory: () => this.storage ? `${this.storage.directory.replace(/[\\/]+$/u, '')}/downloads` : undefined,
+      resources: () => this.subagentResources?.() ?? EMPTY_SUBAGENT_RESOURCES,
       event: (event) => this.signals.event(event),
       parentTurnActive: () => this.agent?.isStreaming === true,
       ...(this.subagentUpload ? { push: {

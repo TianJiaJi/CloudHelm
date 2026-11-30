@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import type { BusinessTool, SessionProfile } from '@cloudhelm/core';
+import type { BusinessTool, SessionProfile, SubagentResourceSnapshot } from '@cloudhelm/core';
 import { redactOutput } from '@cloudhelm/core';
 import type { StopReason } from '@earendil-works/pi-ai';
 import { createAgentSession, DefaultResourceLoader, SettingsManager, SessionManager,
@@ -8,6 +8,7 @@ import { createAgentSession, DefaultResourceLoader, SettingsManager, SessionMana
 import { conversationOutputTokens } from './model-capacity.js';
 import { meterModelRequest, type ReserveModelAttempt } from './model-request-meter.js';
 import { isolatedModelRuntime, resolveSessionModel } from './pi-session-model.js';
+import { materializeSubagentSkills, subagentMcpExtension } from './pi-subagent-resources.js';
 import { toPiTool } from './pi-tool-validation.js';
 
 /** Builtin Pi tool surface granted to a subagent: the read/edit/shell quartet
@@ -59,6 +60,10 @@ export interface LocalAgentSessionOptions {
   tools: BusinessTool[];
   /** Budget reservation for every model request this session issues. */
   reserve: ReserveModelAttempt;
+  /** Enabled MCP servers and published skills (v1.5 P8): skills materialize
+   * into the workspace and ride the system prompt's available_skills section;
+   * MCP servers connect through the pi MCP extension. Absent injects neither. */
+  resources?: SubagentResourceSnapshot;
   assertActive(): void;
   event(action: LocalAgentAction): void;
   turnSettled(result: LocalAgentTurnResult): void;
@@ -114,6 +119,9 @@ export async function createLocalAgentSession(options: LocalAgentSessionOptions)
   await mkdir(options.directory, { recursive: true, mode: 0o700 });
   await mkdir(workspaceDirectory, { recursive: true, mode: 0o700 });
   await mkdir(artifactsDirectory, { recursive: true, mode: 0o700 });
+  const resources = options.resources ?? { mcpServers: [], skills: [] };
+  const skillsDirectory = await materializeSubagentSkills(workspaceDirectory, resources.skills);
+  const mcpExtension = subagentMcpExtension(resources.mcpServers);
   const settings = SettingsManager.inMemory({ packages: [], retry: { enabled: false, provider: { maxRetries: 0 } },
     cacheWarming: 'off', compaction: { enabled: true, reserveTokens: conversationOutputTokens(resolved.model),
       keepRecentTokens: Math.max(1, Math.min(8000, Math.floor(resolved.model.contextWindow * 0.25))) } });
@@ -121,7 +129,9 @@ export async function createLocalAgentSession(options: LocalAgentSessionOptions)
   const manager = SessionManager.create(workspaceDirectory, options.directory, { id: options.agentId });
   const loader = new DefaultResourceLoader({ cwd: workspaceDirectory, agentDir: options.directory,
     settingsManager: settings, noExtensions: true, noSkills: true, noPromptTemplates: true,
-    noThemes: true, noContextFiles: true, systemPrompt: options.systemPrompt });
+    noThemes: true, noContextFiles: true, systemPrompt: options.systemPrompt,
+    ...(skillsDirectory ? { additionalSkillPaths: [skillsDirectory] } : {}),
+    ...(mcpExtension ? { extensionFactories: [mcpExtension] } : {}) });
   await loader.reload();
   if (loader.getExtensions().errors.length) throw new Error('CloudHelm Pi 扩展加载失败');
   const { session, modelFallbackMessage } = await createAgentSession({ cwd: workspaceDirectory,

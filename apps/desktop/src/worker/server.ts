@@ -2,7 +2,7 @@ import { MessagePreparations } from './message-preparations.js';
 import { ShellMarkerParser } from '@cloudhelm/adapters';
 import { createTerminalCodec } from '@cloudhelm/adapters';
 import { PrivilegedRuntime } from './privileged-runtime.js';
-import { commandEnvironmentFacts, type ApprovalInterruption, resolveHostRiskDomain, safeDiagnostic } from '@cloudhelm/core';
+import { commandEnvironmentFacts, validateSubagentResources, type ApprovalInterruption, resolveHostRiskDomain, safeDiagnostic, type SubagentResourceSnapshot } from '@cloudhelm/core';
 import { eventDiagnostic, reservationDiagnostic } from './diagnostic-events.js';
 import { ApprovalCoordinator, HostEnvironmentRegistry, HostSerialExecutor, PermissionAwareExecutor, InteractionCoordinator, TerminalManager } from '@cloudhelm/application';
 import { BashAnalyzer, HostKeyError, SshCommandTerminal, SshTransport, type SshHost, type SshLoginPrompt } from '@cloudhelm/adapters';
@@ -70,6 +70,9 @@ export class WorkerServer {
   private readonly connectionAttempts = new Map<string, AbortController>();
   private readonly interactions: InteractionCoordinator;
   private readonly tasks = new Map<string, TaskRunner>();
+  /** Enabled MCP servers + published skills for subagent sessions (v1.5 P8);
+   *  mutated by the update-subagent-resources runtime call, read at spawn. */
+  private subagentResources: SubagentResourceSnapshot = { mcpServers: [], skills: [] };
   private readonly approvals = new ApprovalCoordinator<ApprovalView>({
     opened: (value) => this.post({ event: { type: 'approval-open', value } }),
     reminder: (id) => this.post({ event: { type: 'approval-reminder', id } }),
@@ -231,6 +234,11 @@ export class WorkerServer {
         for (const runner of this.tasks.values()) runner.updateHostSafety(call.hostId, call.mode,
           call.protectedReadPaths, call.protectedWritePaths, call.revision, call.preauthorization);
         return;
+      case 'update-subagent-resources': {
+        const reviewed = validateSubagentResources(call.snapshot);
+        this.subagentResources = reviewed;
+        return;
+      }
       case 'update-conversation-review-mode': {
         this.approvals.cancelWhere((pending) => pending.taskId === call.taskId && pending.hostId === call.hostId);
         const runner = this.tasks.get(call.taskId);
@@ -328,7 +336,7 @@ export class WorkerServer {
             } catch { return { failed: true as const }; }
           }, (hostId, command) => this.ssh.execFixed(hostId, command),
           createRemoteFileIo({ taskId: call.task.id, hosts: call.hosts, ssh: this.ssh, privileged: this.privileged }),
-          this.subagentPushUpload());
+          this.subagentPushUpload(), () => this.subagentResources);
         this.tasks.set(call.task.id, runner);
         const start = runner.start(call.restored, call.thinkingLevel, call.document, call.initialMessage, call.intent);
         if (call.restored) {

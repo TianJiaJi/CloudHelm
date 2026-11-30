@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Type } from 'typebox';
-import type { BusinessTool, ModelRequestAttempt } from '@cloudhelm/core';
+import type { BusinessTool, ModelRequestAttempt, SubagentResourceSnapshot } from '@cloudhelm/core';
 import type { SubagentActionEvent } from '@cloudhelm/contracts';
 import { createLocalAgentSession, SUBAGENT_BUILTIN_TOOLS, SUBAGENT_MIRROR_TEXT_MAX, subagentMirrorText,
   type LocalAgentAction, type LocalAgentSession, type LocalAgentSessionOptions, type LocalAgentTurnResult } from '../../packages/adapters/src/pi-local-agent-session.js';
@@ -19,7 +19,8 @@ function customTool(name: string): BusinessTool {
     execute: async () => ({ content: [{ type: 'text', text: `${name} ok` }], details: undefined }) };
 }
 
-async function setup(reply: Parameters<typeof openAiFixture>[0]): Promise<{
+async function setup(reply: Parameters<typeof openAiFixture>[0],
+  overrides: { resources?: SubagentResourceSnapshot } = {}): Promise<{
   session: LocalAgentSession; fixture: Awaited<ReturnType<typeof openAiFixture>>;
   actions: LocalAgentAction[]; turns: LocalAgentTurnResult[]; attempts: ModelRequestAttempt[]; directory: string;
 }> {
@@ -35,12 +36,18 @@ async function setup(reply: Parameters<typeof openAiFixture>[0]): Promise<{
     systemPrompt: 'You are the isolated subagent test assistant.',
     profile: { provider: 'cloudhelm-custom', modelId: 'fixture', apiKey: 'key-only-in-memory', baseUrl: fixture.baseUrl },
     tools: CUSTOM_TOOL_NAMES.map(customTool),
+    ...(overrides.resources ? { resources: overrides.resources } : {}),
     reserve: (attempt) => { attempts.push(structuredClone(attempt)); },
     assertActive() {}, event: (action) => { actions.push(structuredClone(action)); },
     turnSettled: (result) => { turns.push(structuredClone(result)); }
   });
   cleanup.push(() => session.dispose());
   return { session, fixture, actions, turns, attempts, directory };
+}
+
+function instructionsOf(f: { fixture: Awaited<ReturnType<typeof openAiFixture>> }): string {
+  return f.fixture.requests[0]!.messages.filter((message) => ['system', 'developer'].includes(message.role))
+    .map(fixtureMessageText).join('\n');
 }
 
 describe('local subagent session', () => {
@@ -141,6 +148,28 @@ describe('local subagent session', () => {
     release();
     await outcome;
     await vi.waitFor(() => expect(f.turns.at(-1)?.stopReason).toBe('aborted'), { timeout: 5000 });
+  });
+
+  it('injects enabled skills into the system prompt available_skills section (P8)', async () => {
+    const f = await setup(async () => ({ text: '完成。' }), {
+      resources: { mcpServers: [], skills: [
+        { id: 'deploy-checks', description: '部署前检查清单', body: '逐项核对回滚与备份。' }
+      ] }
+    });
+    await f.session.send('开始');
+    await vi.waitFor(() => expect(f.turns).toHaveLength(1), { timeout: 5000 });
+    const instructions = instructionsOf(f);
+    expect(instructions).toContain('<available_skills>');
+    expect(instructions).toContain('deploy-checks');
+    expect(instructions).toContain('部署前检查清单');
+    expect(instructions).toContain('isolated subagent test assistant'); // the base prompt stays intact
+  });
+
+  it('injects no skill section when the snapshot carries no resources', async () => {
+    const f = await setup(async () => ({ text: '完成。' }));
+    await f.session.send('开始');
+    await vi.waitFor(() => expect(f.turns).toHaveLength(1), { timeout: 5000 });
+    expect(instructionsOf(f)).not.toContain('<available_skills>');
   });
 
   it('rejects malformed agent ids and non-absolute directories before creating anything', async () => {

@@ -51,6 +51,7 @@ export type RuntimeCall =
   | { method: 'wait-subagent'; taskId: string; agentId: string; timeoutSeconds?: number }
   | { method: 'status-subagent'; taskId: string; agentId: string }
   | { method: 'answer-subagent'; taskId: string; answer: import('./subagent-agent.js').SubagentAnswerPayload }
+  | { method: 'update-subagent-resources'; snapshot: import('./subagent-resources.js').SubagentResourceSnapshot }
   | { method: 'has-task'; taskId: string }
   | { method: 'update-host-safety'; hostId: string; mode: ReviewMode; protectedReadPaths: string[]; protectedWritePaths: string[]; revision: number;
       /** Present only when this update carries a pre-authorization scope change: the full new scope, or null to clear it. */

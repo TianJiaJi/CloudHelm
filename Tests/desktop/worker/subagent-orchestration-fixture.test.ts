@@ -118,6 +118,7 @@ it('asks before an irreversible step on an ambiguous briefing and records the ad
     hostExists: () => false,
     localScopes: () => [],
     downloadDirectory: () => join(storageDirectory, 'downloads'),
+    resources: () => ({ mcpServers: [], skills: [] }),
     event: (event) => { events.push(structuredClone(event)); },
     parentTurnActive: () => false
   });

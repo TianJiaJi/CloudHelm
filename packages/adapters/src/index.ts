@@ -12,6 +12,7 @@ export * from './pi-selected-read.js';
 export * from './pi-content-model.js';
 export * from './pi-delegated-analysis.js';
 export * from './pi-local-agent-session.js';
+export * from './pi-subagent-resources.js';
 export type { ReserveModelAttempt } from './model-request-meter.js';
 export * from './pi-mcp-discovery.js';
 export * from './mcp-public-fetch.js';

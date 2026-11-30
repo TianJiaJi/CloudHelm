@@ -94,9 +94,13 @@ export class McpSettingsAuthority {
   }
 }
 
-export function registerMcpSettingsIpc(store: SqliteStore): void {
+export function registerMcpSettingsIpc(store: SqliteStore, onChanged?: () => void): void {
   const authority = new McpSettingsAuthority(store);
   ipcMain.handle('cloudhelm:preview-mcp-config', (_event, text: unknown) => parseMcpConfig(text));
   ipcMain.handle('cloudhelm:list-mcp-connectors', () => authority.list());
-  ipcMain.handle('cloudhelm:update-mcp-settings', (_event, action: unknown) => authority.update(action));
+  ipcMain.handle('cloudhelm:update-mcp-settings', async (_event, action: unknown) => {
+    const result = await authority.update(action);
+    onChanged?.();
+    return result;
+  });
 }

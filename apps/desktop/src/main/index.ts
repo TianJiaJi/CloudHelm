@@ -3,6 +3,7 @@ import { isBundledSkill, listSkills, setSkillEnabled } from './skill-settings.js
 import { decideSkillDraft, listSkillDrafts, stageSkillDraft } from './skill-drafts.js';
 import { registerSkillImportIpc } from './skill-import-ipc.js';
 import { registerMcpSettingsIpc } from './mcp-settings.js';
+import { subagentResourceSnapshot } from './subagent-resources.js';
 import { acquireProfileLock } from './profile-instance.js';
 import { resumeConversationCleanup } from './conversation-cleanup.js';
 import { DiagnosticLogger, diagnosticSettings } from './diagnostic-logger.js';
@@ -77,6 +78,15 @@ function skillTaskExists(taskId: string): boolean {
 function publish(event: AppEvent): void {
   debugReplay?.event(event);
   if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('cloudhelm:event', event);
+}
+
+/** Push the enabled MCP/skill snapshot to the worker (v1.5 P8). Non-fatal by
+ *  design: a failed push leaves already-spawned subagents on the previous
+ *  snapshot, and the next settings change or startup re-pushes. */
+async function pushSubagentResources(): Promise<void> {
+  if (!runtime || !store) return;
+  try { await runtime.call({ method: 'update-subagent-resources', snapshot: subagentResourceSnapshot(store) }); }
+  catch { /* 推送失败不阻塞设置变更：下次变更或启动时会重新推送 */ }
 }
 
 async function connectHost(hostId: string): Promise<void> {
@@ -155,7 +165,7 @@ function registerIpc(): void {
       throw error;
     }
   });
-  registerMcpSettingsIpc(store);
+  registerMcpSettingsIpc(store, () => { void pushSubagentResources(); });
   ipcMain.handle('cloudhelm:stop-subagent', (_event, taskId: string, id: string) => {
     if (typeof taskId !== 'string' || typeof id !== 'string') return;
     // v1.5 local agents carry the sa- prefix and route to the ledger kill
@@ -172,16 +182,18 @@ function registerIpc(): void {
       || !state.subagentAgentNeedsInput(taskId, agentId)) throw new Error('该子代理当前没有待回答的问题');
     return runtime.call({ method: 'answer-subagent', taskId, answer: { agentId, answer } });
   });
-  registerSkillImportIpc(() => window, store, () => publish({ type: 'skill-library-changed' }));
+  registerSkillImportIpc(() => window, store, () => { publish({ type: 'skill-library-changed' }); void pushSubagentResources(); });
   ipcMain.handle('cloudhelm:list-skills', () => listSkills(store));
   ipcMain.handle('cloudhelm:list-skill-drafts', () => listSkillDrafts(store, skillTaskExists));
   ipcMain.handle('cloudhelm:decide-skill-draft', (_event, input: unknown) => {
     decideSkillDraft(store, input, skillTaskExists);
     publish({ type: 'skill-library-changed' });
+    void pushSubagentResources();
   });
   ipcMain.handle('cloudhelm:set-skill-enabled', (_event, selection: unknown, enabled: unknown) => {
     setSkillEnabled(store, selection, enabled);
     publish({ type: 'skill-library-changed' });
+    void pushSubagentResources();
   });
   ipcMain.handle('cloudhelm:shortcuts', () => state.shortcuts());
   ipcMain.handle('cloudhelm:save-shortcuts', (_event, settings: Parameters<DesktopAPI['saveShortcuts']>[0]) => state.saveShortcuts(settings));
@@ -374,6 +386,9 @@ void app.whenReady().then(async () => {
   await state.normalizeHistoricalQueries(new BashAnalyzer());
   await runtime.call({ method: 'restore-operations', riskBindings: state.hostRiskBindings(), operations: state.snapshot().operations
     .filter(operationNeedsVerification).map(({ id, hostId }) => ({ id, hostId })) });
+  // Subagent sessions read the worker's resource snapshot at spawn; seed it
+  // before any conversation can start one.
+  await pushSubagentResources();
   registerIpc();
   windowsReady = true;
   createWindow();

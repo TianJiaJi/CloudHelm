@@ -283,6 +283,7 @@ async function managerSetup(reply: Parameters<typeof openAiFixture>[0],
     hostExists: (hostId) => hostId === 'host-1',
     localScopes: () => [],
     downloadDirectory: () => undefined,
+    resources: () => ({ mcpServers: [], skills: [] }),
     event: (event) => { events.push(structuredClone(event)); },
     parentTurnActive: () => false,
     push

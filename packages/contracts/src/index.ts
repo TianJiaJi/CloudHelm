@@ -459,6 +459,9 @@ export type {
   SubagentArtifactPushResult, SubagentPendingQuestion, SubagentPrepareReceipt, SubagentReceipt, SubagentReceiptArtifact,
   SubagentResearchReceipt, DelegateStatusResult, DelegateWaitResult
 } from './subagent-agent.js';
+export type {
+  SubagentMcpServer, SubagentSkillDocument, SubagentResourceSnapshot
+} from './subagent-resources.js';
 
 export interface AppSnapshot {
   subagents?: import('./subagent.js').SubagentView[];
