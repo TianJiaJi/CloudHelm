@@ -192,9 +192,11 @@ describe('local subagent session', () => {
   });
 
   it('pins the adapters mirror action to the contracts projection (drift guard)', () => {
-    const action: LocalAgentAction = { agentId: 'sa-1', taskId: 'task-1', kind: 'push', text: 'x', isError: false, durationMs: 5, createdAt: 1 };
+    const action: LocalAgentAction = { agentId: 'sa-1', taskId: 'task-1', kind: 'push', text: 'x', tool: 'push_artifact', phase: 'end', isError: false, durationMs: 5, createdAt: 1 };
     const projected: SubagentActionEvent = action;
     expect(projected.kind).toBe('push');
+    expect(projected.tool).toBe('push_artifact');
+    expect(projected.phase).toBe('end');
     const requestAction: LocalAgentAction = { ...action, kind: 'request' };
     const requestProjection: SubagentActionEvent = requestAction;
     expect(requestProjection.kind).toBe('request');

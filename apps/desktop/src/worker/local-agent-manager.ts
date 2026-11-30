@@ -73,6 +73,9 @@ interface AgentEntry {
   waiters: Set<() => void>;
   /** Runtime-only push-denial accounting per resolved artifact path. */
   pushDenied: Map<string, number>;
+  /** I9 observability counters, maintained on every mirrored action. */
+  usage: { builtinActions: number; pushActions: number; askActions: number;
+    firstBuiltinTool?: string; firstBuiltinError?: boolean; stamped?: boolean };
   ask?: { resolve(outcome: SubagentAskOutcome): void; timer: NodeJS.Timeout };
   askResolution?: 'answered' | 'timeout';
   recycleTimer?: NodeJS.Timeout;
@@ -116,7 +119,8 @@ export class LocalAgentManager {
     const agentId = `sa-${randomUUID()}`;
     const record: SubagentAgentRecord = { agentId, taskId: this.config.taskId, briefing, targetHostId,
       kind: input.kind ?? 'prepare', status: 'running', createdAt: this.now() };
-    const entry: AgentEntry = { record, recentActions: [], waiters: new Set(), pushDenied: new Map() };
+    const entry: AgentEntry = { record, recentActions: [], waiters: new Set(), pushDenied: new Map(),
+      usage: { builtinActions: 0, pushActions: 0, askActions: 0 } };
     this.entries.set(agentId, entry);
     this.persist(entry);
     void this.launch(entry, storageDirectory, briefing);
@@ -170,6 +174,7 @@ export class LocalAgentManager {
     this.resolveAsk(entry, { status: 'aborted' });
     entry.record.status = 'killed';
     entry.record.finishedAt = this.now();
+    this.stampUsage(entry);
     this.persist(entry);
     this.notify(entry);
     this.deferredTeardown(entry);
@@ -230,6 +235,7 @@ export class LocalAgentManager {
     entry.record.receipt = this.cloneReceipt(receipt);
     entry.record.status = 'done';
     entry.record.finishedAt = this.now();
+    this.stampUsage(entry);
     this.jobEvents.push({ agentId, event: 'subagent finished' });
     this.persist(entry);
     this.notify(entry);
@@ -247,6 +253,7 @@ export class LocalAgentManager {
       const status: SubagentAgentStatus = wasLive ? 'interrupted' : record.status;
       const restored: SubagentAgentRecord = { ...record, status, ...(wasLive ? { finishedAt: this.now() } : {}) };
       const entry: AgentEntry = { record: restored, recentActions: [], waiters: new Set(), pushDenied: new Map(),
+        usage: { builtinActions: 0, pushActions: 0, askActions: 0 },
         ...(status !== 'done' ? { dead: true } : {}) };
       this.entries.set(restored.agentId, entry);
     }
@@ -261,6 +268,7 @@ export class LocalAgentManager {
       this.resolveAsk(entry, { status: 'aborted' });
       entry.record.status = 'interrupted';
       entry.record.finishedAt = this.now();
+      this.stampUsage(entry);
       this.persist(entry);
       this.notify(entry);
       this.deferredTeardown(entry);
@@ -289,7 +297,8 @@ export class LocalAgentManager {
         noteDenied: (artifactPath) => { entry.pushDenied.set(artifactPath, (entry.pushDenied.get(artifactPath) ?? 0) + 1); },
         deniedCount: (artifactPath) => entry.pushDenied.get(artifactPath) ?? 0,
         action: (text, isError, durationMs) => this.recordAction(entry, { agentId, taskId: this.config.taskId, kind: 'push',
-          text: subagentMirrorText(text), ...(isError !== undefined ? { isError } : {}),
+          text: subagentMirrorText(text), tool: 'push_artifact',
+          ...(isError !== undefined ? { isError } : {}),
           ...(durationMs !== undefined ? { durationMs } : {}), createdAt: this.now() })
       })
       : undefined;
@@ -359,7 +368,7 @@ export class LocalAgentManager {
       this.notify(entry);
       this.jobEvents.push({ agentId, event: 'subagent needs input' });
       this.recordAction(entry, { agentId, taskId: this.config.taskId, kind: 'request',
-        text: subagentMirrorText(request.question), createdAt: this.now() });
+        text: subagentMirrorText(request.question), tool: 'ask_main', createdAt: this.now() });
     });
   }
 
@@ -376,7 +385,7 @@ export class LocalAgentManager {
     entry.record.pendingQuestion = undefined;
     entry.record.status = 'running';
     this.recordAction(entry, { agentId: entry.record.agentId, taskId: this.config.taskId, kind: 'request',
-      text: subagentMirrorText(`ask_main 回答：${answer}`), createdAt: this.now() });
+      text: subagentMirrorText(`ask_main 回答：${answer}`), tool: 'ask_main', createdAt: this.now() });
     this.persist(entry);
     this.notify(entry);
     ask.resolve({ status: 'answered', answer });
@@ -410,6 +419,7 @@ export class LocalAgentManager {
     entry.record.status = 'failed';
     entry.record.finishedAt = this.now();
     entry.record.error = subagentMirrorText(message);
+    this.stampUsage(entry);
     this.persist(entry);
     this.notify(entry);
     this.deferredTeardown(entry);
@@ -443,6 +453,7 @@ export class LocalAgentManager {
       entry.session = undefined;
       entry.record.status = 'recycled';
       entry.record.finishedAt = this.now();
+      this.stampUsage(entry);
       this.persist(entry);
       this.notify(entry);
       session?.dispose();
@@ -496,12 +507,41 @@ export class LocalAgentManager {
   }
 
   private recordAction(entry: AgentEntry, action: LocalAgentAction): void {
+    // I9 observability: only settled executions feed the spawn classification;
+    // 'start' mirrors still stream for the running summary.
+    if (action.phase !== 'start') {
+      if (action.kind === 'push') entry.usage.pushActions += 1;
+      else if (action.kind === 'request') entry.usage.askActions += 1;
+      else {
+        entry.usage.builtinActions += 1;
+        if (entry.usage.builtinActions === 1) {
+          entry.usage.firstBuiltinTool = action.tool;
+          entry.usage.firstBuiltinError = action.isError === true;
+        }
+      }
+    }
     const event: SubagentActionEvent = { agentId: action.agentId, taskId: action.taskId, kind: action.kind,
-      text: action.text, ...(action.isError !== undefined ? { isError: action.isError } : {}),
+      text: action.text, ...(action.tool !== undefined ? { tool: action.tool } : {}),
+      ...(action.phase !== undefined ? { phase: action.phase } : {}),
+      ...(action.isError !== undefined ? { isError: action.isError } : {}),
       ...(action.durationMs !== undefined ? { durationMs: action.durationMs } : {}), createdAt: action.createdAt };
     entry.recentActions.push(event);
     if (entry.recentActions.length > LOCAL_AGENT_RECENT_ACTIONS_MAX) entry.recentActions.shift();
     this.config.event({ type: 'subagent-action', taskId: this.config.taskId, value: { ...event } });
+  }
+
+  /** I9 observability stamp: freeze the spawn's action classification into
+   * the durable record exactly once, at its terminal transition. The 纯单步
+   * read/list 占比 is then computable from the persisted ledger. */
+  private stampUsage(entry: AgentEntry): void {
+    if (entry.usage.stamped) return;
+    entry.usage.stamped = true;
+    const usage = entry.usage;
+    entry.record.usage = { builtinActions: usage.builtinActions, pushActions: usage.pushActions,
+      askActions: usage.askActions,
+      singleReadLookup: usage.builtinActions === 1 && usage.pushActions === 0 && usage.askActions === 0
+        && (usage.firstBuiltinTool === 'read' || usage.firstBuiltinTool === 'ls')
+        && usage.firstBuiltinError !== true };
   }
 
   private persist(entry: AgentEntry): void {

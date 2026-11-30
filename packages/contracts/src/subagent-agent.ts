@@ -14,12 +14,17 @@ export type SubagentAgentStatus =
 
 /** Mirrored action summary: text passes redactOutput and is truncated to
  * 2000 characters; the complete original lives only in the per-agent
- * session.jsonl (replayable). */
+ * session.jsonl (replayable). `tool` names the builtin or custom tool that
+ * produced the mirror (read/ls/bash/…/push_artifact/ask_main); `phase`
+ * distinguishes the in-flight builtin mirror ('start') from the settled one
+ * ('end') — only settled executions count toward usage classification. */
 export interface SubagentActionEvent {
   agentId: string;
   taskId: string;
   kind: 'command' | 'file-write' | 'push' | 'request';
   text: string;
+  tool?: string;
+  phase?: 'start' | 'end';
   isError?: boolean;
   durationMs?: number;
   createdAt: number;
@@ -59,6 +64,22 @@ export interface SubagentResearchReceipt {
 
 export type SubagentReceipt = SubagentPrepareReceipt | SubagentResearchReceipt;
 
+/** I9 observability stamp: action classification of one spawn, stamped once
+ * at its terminal transition so the 纯单步 read/list 型 spawn 占比 stays
+ * computable from the durable ledger after launch. */
+export interface SubagentSpawnUsage {
+  /** Mirrored builtin tool executions (read/ls/bash/grep/find/write/edit…). */
+  builtinActions: number;
+  /** push_artifact mirror count. */
+  pushActions: number;
+  /** ask_main mirror count (question plus delivered answer). */
+  askActions: number;
+  /** True when the spawn's entire mirrored stream was exactly one
+   * successful read or ls builtin and nothing else — the shape a restored
+   * read_selected_text_file could have served without a subagent. */
+  singleReadLookup: boolean;
+}
+
 /** Currently pending ask_main question (ledger `pendingQuestion`). */
 export interface SubagentPendingQuestion {
   question: string;
@@ -82,6 +103,9 @@ export interface SubagentAgentRecord {
   pendingQuestion?: SubagentPendingQuestion;
   /** Failure cause for status 'failed'; projection only, never a secret. */
   error?: string;
+  /** I9 observability stamp; present once the spawn reached a terminal
+   * state, absent for spawns interrupted by a worker restart. */
+  usage?: SubagentSpawnUsage;
 }
 
 /** delegate_wait structured result: done carries the ledger receipt,

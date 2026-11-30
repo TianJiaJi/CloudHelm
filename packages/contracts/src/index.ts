@@ -456,7 +456,7 @@ export { sharesHostRiskDomain, type HostRiskBindingView } from './host-risk.js';
 export type {
   SubagentAgentKind, SubagentAgentRecord, SubagentAgentStatus, SubagentActionEvent, SubagentAnswerPayload,
   SubagentArtifactPushResult, SubagentPendingQuestion, SubagentPrepareReceipt, SubagentReceipt, SubagentReceiptArtifact,
-  SubagentResearchReceipt, DelegateStatusResult, DelegateWaitResult
+  SubagentResearchReceipt, SubagentSpawnUsage, DelegateStatusResult, DelegateWaitResult
 } from './subagent-agent.js';
 export type {
   SubagentMcpServer, SubagentSkillDocument, SubagentResourceSnapshot

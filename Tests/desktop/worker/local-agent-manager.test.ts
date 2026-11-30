@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,16 +17,18 @@ interface Harness {
   events: AppEvent[];
   storageDirectory: string;
   setTaskActive(active: boolean): void;
+  setParentTurnActive(active: boolean): void;
 }
 
 async function managerSetup(reply: Parameters<typeof openAiFixture>[0],
-  overrides: { maxActive?: number; askTimeoutMs?: number; storage?: boolean } = {}): Promise<Harness> {
+  overrides: { maxActive?: number; askTimeoutMs?: number; storage?: boolean; idleRecycleMs?: number } = {}): Promise<Harness> {
   const fixture = await openAiFixture(reply);
   cleanup.push(fixture.close);
   const storageDirectory = await mkdtemp(join(tmpdir(), 'cloudhelm-agents-'));
-  cleanup.push(() => rm(storageDirectory, { recursive: true, force: true }));
+  cleanup.push(() => rm(storageDirectory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const events: AppEvent[] = [];
   let taskActive = true;
+  let parentTurnActive = false;
   const manager = new LocalAgentManager({
     taskId: 'task-1',
     storageDirectory: () => overrides.storage === false ? undefined : storageDirectory,
@@ -40,12 +42,15 @@ async function managerSetup(reply: Parameters<typeof openAiFixture>[0],
     downloadDirectory: () => overrides.storage === false ? undefined : join(storageDirectory, 'downloads'),
     resources: () => ({ mcpServers: [], skills: [] }),
     event: (event) => { events.push(structuredClone(event)); },
-    parentTurnActive: () => false,
+    parentTurnActive: () => parentTurnActive,
+    ...(overrides.idleRecycleMs !== undefined ? { idleRecycleMs: overrides.idleRecycleMs } : {}),
     ...(overrides.maxActive !== undefined ? { maxActive: overrides.maxActive } : {}),
     ...(overrides.askTimeoutMs !== undefined ? { askTimeoutMs: overrides.askTimeoutMs } : {})
   });
   cleanup.push(() => manager.shutdown());
-  return { manager, fixture, events, storageDirectory, setTaskActive: (active: boolean) => { taskActive = active; } };
+  return { manager, fixture, events, storageDirectory,
+    setTaskActive: (active: boolean) => { taskActive = active; },
+    setParentTurnActive: (active: boolean) => { parentTurnActive = active; } };
 }
 
 function latestRecord(events: AppEvent[], agentId: string): SubagentAgentRecord | undefined {
@@ -336,5 +341,125 @@ describe('local agent manager', () => {
     const bare = await managerSetup(async () => ({ text: '完成。' }), { storage: false });
     expect(bare.manager.canSpawn()).toBe(false);
     expect(() => bare.manager.spawn({ briefing: '简报。' })).toThrow('任务未启用本地存储');
+  });
+
+  it('stamps a pure single-step read spawn as singleReadLookup in the durable record', async () => {
+    let request = 0;
+    const f = await managerSetup(async () => {
+      request += 1;
+      if (request === 1) return { calls: [{ id: 'r1', name: 'read', arguments: { path: notePath } }] };
+      return { calls: [{ id: 'h1', name: 'submit_handoff', arguments: structuredClone(RESEARCH_RECEIPT) }] };
+    });
+    const notePath = join(f.storageDirectory, 'usage-note.txt');
+    await writeFile(notePath, '单步读取内容');
+    const { agentId } = f.manager.spawn({ briefing: '读取说明文件。', kind: 'research' });
+    const outcome = await f.manager.wait(agentId, 20_000);
+    expect(outcome).toEqual({ status: 'done', receipt: RESEARCH_RECEIPT });
+    expect(latestRecord(f.events, agentId)?.usage).toEqual({ builtinActions: 1, pushActions: 0, askActions: 0, singleReadLookup: true });
+    expect(actionEvents(f.events, agentId)[0]).toMatchObject({ kind: 'command', tool: 'read' });
+  });
+
+  it('does not stamp singleReadLookup for shell-driven or ask-driven spawns', async () => {
+    let request = 0;
+    const f = await managerSetup(async () => {
+      request += 1;
+      if (request === 1) return { calls: [{ id: 'b1', name: 'bash', arguments: { command: 'echo 单步' } }] };
+      return { calls: [{ id: 'h1', name: 'submit_handoff', arguments: structuredClone(RESEARCH_RECEIPT) }] };
+    });
+    const { agentId } = f.manager.spawn({ briefing: '执行单条命令。', kind: 'research' });
+    await f.manager.wait(agentId, 20_000);
+    expect(latestRecord(f.events, agentId)?.usage).toEqual({ builtinActions: 1, pushActions: 0, askActions: 0, singleReadLookup: false });
+    expect(actionEvents(f.events, agentId)[0]).toMatchObject({ tool: 'bash' });
+
+    let askRequest = 0;
+    const g = await managerSetup(async () => {
+      askRequest += 1;
+      if (askRequest === 1) return { calls: [{ id: 'r1', name: 'read', arguments: { path: askNotePath } }] };
+      if (askRequest === 2) return { calls: [{ id: 'q1', name: 'ask_main', arguments: { question: '继续吗？' } }] };
+      return { calls: [{ id: 'h1', name: 'submit_handoff', arguments: structuredClone(RESEARCH_RECEIPT) }] };
+    });
+    const askNotePath = join(g.storageDirectory, 'ask-note.txt');
+    await writeFile(askNotePath, '读取后提问');
+    const { agentId: askAgentId } = g.manager.spawn({ briefing: '读取后询问。', kind: 'research' });
+    await vi.waitFor(() => expect(latestRecord(g.events, askAgentId)?.status).toBe('needs_input'), { timeout: 5000 });
+    expect(g.manager.answer({ agentId: askAgentId, answer: '继续' })).toBe('answered');
+    await g.manager.wait(askAgentId, 20_000);
+    expect(latestRecord(g.events, askAgentId)?.usage).toMatchObject({ builtinActions: 1, askActions: 2, singleReadLookup: false });
+  });
+
+  it('stamps the usage counters when a spawn is killed mid-run', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    cleanup.push(release);
+    let request = 0;
+    const f = await managerSetup(async () => {
+      request += 1;
+      if (request === 1) return { calls: [{ id: 'b1', name: 'bash', arguments: { command: 'echo 准备' } }] };
+      return { text: '继续。', afterReasoning: () => held };
+    });
+    const { agentId } = f.manager.spawn({ briefing: '简报。' });
+    await vi.waitFor(() => expect(actionEvents(f.events, agentId).length).toBeGreaterThan(0), { timeout: 5000 });
+    f.manager.kill(agentId);
+    expect(await f.manager.wait(agentId, 20_000)).toEqual({ status: 'killed' });
+    // The bash execution never settled before the kill: zero counted actions.
+    expect(latestRecord(f.events, agentId)?.usage).toEqual({ builtinActions: 0, pushActions: 0, askActions: 0, singleReadLookup: false });
+    release();
+  });
+
+  it('recycles an idle agent after the idle window and settles it as recycled', async () => {
+    const f = await managerSetup(async () => ({ text: '完成。' }), { idleRecycleMs: 150 });
+    const { agentId } = f.manager.spawn({ briefing: '简报。' });
+    await vi.waitFor(() => expect(latestRecord(f.events, agentId)?.status).toBe('idle'), { timeout: 5000 });
+    await vi.waitFor(() => expect(latestRecord(f.events, agentId)?.status).toBe('recycled'), { timeout: 5000 });
+    const record = latestRecord(f.events, agentId);
+    expect(record?.finishedAt).toBeDefined();
+    expect(record?.usage).toEqual({ builtinActions: 0, pushActions: 0, askActions: 0, singleReadLookup: false });
+    expect(await f.manager.wait(agentId, 1000)).toEqual({ status: 'recycled' });
+    await expect(f.manager.send(agentId, '继续')).rejects.toThrow('子代理已回收，不接受新指令');
+  });
+
+  it('defers the idle recycle while the parent turn is still active, then recycles once it ends', async () => {
+    const f = await managerSetup(async () => ({ text: '完成。' }), { idleRecycleMs: 150 });
+    f.setParentTurnActive(true);
+    const { agentId } = f.manager.spawn({ briefing: '简报。' });
+    await vi.waitFor(() => expect(latestRecord(f.events, agentId)?.status).toBe('idle'), { timeout: 5000 });
+    // Several recycle deadlines pass while the parent turn stays active.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(latestRecord(f.events, agentId)?.status).toBe('idle');
+    f.setParentTurnActive(false);
+    await vi.waitFor(() => expect(latestRecord(f.events, agentId)?.status).toBe('recycled'), { timeout: 5000 });
+  });
+
+  it('never arms the idle recycle against a needs_input agent', async () => {
+    const f = await managerSetup(async () => ({ calls: [{ id: 'q1', name: 'ask_main', arguments: { question: '继续吗？' } }] }),
+      { idleRecycleMs: 150, askTimeoutMs: 120_000 });
+    const { agentId } = f.manager.spawn({ briefing: '简报。' });
+    await vi.waitFor(() => expect(latestRecord(f.events, agentId)?.status).toBe('needs_input'), { timeout: 5000 });
+    // A pending question keeps the agent out of the idle recycle window.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(latestRecord(f.events, agentId)?.status).toBe('needs_input');
+    expect(await f.manager.wait(agentId, 100)).toEqual({ status: 'needs_input', question: '继续吗？' });
+  });
+
+  it('shutdown interrupts live agents and keeps settled receipts verbatim', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    cleanup.push(release);
+    let request = 0;
+    const f = await managerSetup(async () => {
+      request += 1;
+      if (request === 1) return { calls: [{ id: 'h1', name: 'submit_handoff', arguments: structuredClone(RESEARCH_RECEIPT) }] };
+      return { text: '继续。', afterReasoning: () => held };
+    });
+    const settled = f.manager.spawn({ briefing: '第一个，完成。' });
+    await f.manager.wait(settled.agentId, 20_000);
+    const live = f.manager.spawn({ briefing: '第二个，挂起。' });
+    await vi.waitFor(() => expect(f.fixture.requests.length).toBeGreaterThanOrEqual(2), { timeout: 5000 });
+    f.manager.shutdown();
+    expect(latestRecord(f.events, settled.agentId)?.status).toBe('done');
+    expect(latestRecord(f.events, settled.agentId)?.receipt).toEqual(RESEARCH_RECEIPT);
+    expect(await f.manager.wait(live.agentId, 1000)).toEqual({ status: 'interrupted' });
+    expect(latestRecord(f.events, live.agentId)?.usage).toEqual({ builtinActions: 0, pushActions: 0, askActions: 0, singleReadLookup: false });
+    release();
   });
 });

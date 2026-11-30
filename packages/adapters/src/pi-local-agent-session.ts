@@ -36,6 +36,11 @@ export interface LocalAgentAction {
   taskId: string;
   kind: LocalAgentActionKind;
   text: string;
+  /** Builtin tool name that produced the mirror (read/ls/bash/…). */
+  tool?: string;
+  /** 'start' mirrors the in-flight execution, 'end' the settled one; only
+   * settled executions count toward usage classification. */
+  phase?: 'start' | 'end';
   isError?: boolean;
   durationMs?: number;
   createdAt: number;
@@ -178,12 +183,12 @@ class PiLocalAgentSession implements LocalAgentSession {
       }
       if (event.type === 'tool_execution_start' && !this.customToolNames.has(event.toolName)) {
         this.pendingToolArgs.set(event.toolCallId, event.args);
-        options.event(this.action(event.toolName, event.args));
+        options.event(this.action(event.toolName, event.args, undefined, undefined, 'start'));
       }
       if (event.type === 'tool_execution_end' && !this.customToolNames.has(event.toolName)) {
         const args = this.pendingToolArgs.get(event.toolCallId);
         this.pendingToolArgs.delete(event.toolCallId);
-        options.event(this.action(event.toolName, args, event.isError, event.durationMs));
+        options.event(this.action(event.toolName, args, event.isError, event.durationMs, 'end'));
       }
       if (event.type === 'agent_end') {
         options.turnSettled({ stopReason: this.lastStopReason,
@@ -209,10 +214,13 @@ class PiLocalAgentSession implements LocalAgentSession {
 
   dispose(): void { this.session.dispose(); }
 
-  private action(toolName: string, args: unknown, isError?: boolean, durationMs?: number): LocalAgentAction {
+  private action(toolName: string, args: unknown, isError: undefined, durationMs: undefined, phase: 'start'): LocalAgentAction;
+  private action(toolName: string, args: unknown, isError?: boolean, durationMs?: number, phase?: 'end'): LocalAgentAction;
+  private action(toolName: string, args: unknown, isError?: boolean, durationMs?: number, phase?: 'start' | 'end'): LocalAgentAction {
     const subject = builtinActionSubject(toolName, args);
     return { agentId: this.options.agentId, taskId: this.options.taskId,
       kind: ACTION_KINDS[toolName] ?? 'command', text: subagentMirrorText(subject || toolName),
+      tool: toolName, phase,
       ...(isError !== undefined ? { isError } : {}), ...(durationMs !== undefined ? { durationMs } : {}),
       createdAt: Date.now() };
   }

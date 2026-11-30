@@ -247,7 +247,7 @@ ask_main { question, options?, timeoutMinutes? }   // 默认 10 分钟，上限 
 
 ## 17. 观察指标与回滚
 
-- **观察指标**：spawn 中纯单步 read/list 型任务占比（上线后统计）。**≥40%（常量可调）触发恢复 `read_selected_text_file` 的小回滚评估**。
+- **观察指标**：spawn 中纯单步 read/list 型任务占比（上线后统计）。**≥40%（常量可调）触发恢复 `read_selected_text_file` 的小回滚评估**。埋点已实现（P11）：每个 spawn 到达终态时，台账在其 `SubagentAgentRecord.usage` 上一次性盖章 `SubagentSpawnUsage`（`builtinActions`/`pushActions`/`askActions` 计数 + 严格标志 `singleReadLookup`——整条镜像流恰好是一次成功的 `read`/`ls` 内置执行且无其他动作）。`usage` 随台账持久化进 `subagent-agents` bucket，占比 = Σ`singleReadLookup` / Σ带 `usage` 记录，可离线统计；被重启打断的 spawn（无终态盖章）不入分母。镜像事件同时携带 `tool`（产生镜像的工具名）与 `phase`（`start`/`end`；仅 `end` 计入分类），供 UI 与后续分析复用。
 - **逃生门二**：push 审批流实测过重 → push_artifact 降频（提示词收紧）或评审后回退方案 B（主 agent 推送），不动其余架构。
 - SFTP 解限与子代理主线独立，可单独 revert；旧链路删除放最后，删除前新旧并存。
 
@@ -264,3 +264,19 @@ ask_main { question, options?, timeoutMinutes? }   // 默认 10 分钟，上限 
 | I7 | ask_main | 挂起/回答/超时清账自决（alternatives 记录）/迟到投递 isError/重启死态 isError；单挂起 |
 | I8 | SFTP 解限 | download/手动 SFTP 无大小上限；活动性超时（慢链路不被 30s 掐断）；ls 游标分页；上下文界保留；download 超 1GiB 有确认提示 |
 | I9 | 观察指标 | 纯单步 read/list 型 spawn 占比埋点可统计 |
+
+## 19. P11 验收映射（I1–I9 → 证据）
+
+> 场景一/二只是这套通用本地代理的两个示例用法；走查测试验证的是同一套通用机制（真实内置工具循环、异步编排、统一 push 审批），不含任何场景特判的产品代码。
+
+| # | 证据 |
+|---|---|
+| I1 | `Tests/adapters/pi-local-agent-session.test.ts`（八内置 + 三自定义、无远程通道）；`Tests/desktop/worker/task-runner-authorization.test.ts`（主 agent 工具面无 `read_selected_text_file`/`list_selected_directory`/`upload_selected_file` 硬断言）；`Tests/desktop/worker/subagent-push-tool.test.ts`（gate 执行链、无 host 绑定不注入 `push_artifact`） |
+| I2 | `Tests/desktop/worker/local-agent-manager.test.ts`（早完成早返回 <15s、已结算秒回 <2s、kill 后迟到收据丢弃、wait 打断安全）；`Tests/desktop/worker/subagent-orchestration-fixture.test.ts`（主 agent 侧 wait 超时阶梯 → status 诊断 → kill → respawn 合流取收据） |
+| I3 | 按摘要镜像 + 回放验收：`Tests/adapters/pi-local-agent-session.test.ts`（镜像 redact/2000 截断/kind 映射、完整原文仅 session.jsonl）；`Tests/desktop/worker/local-agent-manager.test.ts`（ask 镜像 redact、台账保留原文）；main 侧投影 `SUBAGENT_ACTION_RING_MAX=200` 环形 |
+| I4 | `Tests/adapters/pi-local-agent-session.test.ts`（每个模型请求计量一次 purpose=`subagent`、503 不自动重试）；`Tests/desktop/worker/local-agent-manager.test.ts`（kill abort 取消 in-flight 流后零后续请求；ask_main 挂起期间零模型请求） |
+| I5 | `Tests/desktop/worker/subagent-push-tool.test.ts`（审批卡含 size/contentSha256、host 绑定失败闭合、artifacts/ 域校验、exists、denied 两次拦截转 ask_main、8MiB 流式、sha256 分歧 failed、kill 中止零上传）；`Tests/desktop/worker/subagent-scenario-walkthrough.test.ts`（场景二：卡上 bytes/sha256 完整 → 上传 → 收据核对一致） |
+| I6 | `Tests/desktop/worker/local-agent-manager.test.ts`（配额上限、闲置回收落 `recycled`、父回合活跃顺延、needs_input 不计闲置、shutdown 统一处置且已落账收据保留、restore running→interrupted、send/answer 双语义） |
+| I7 | `Tests/desktop/worker/local-agent-manager.test.ts`（挂起/回答/超时清账自决（alternatives 回投）/迟到投递与重复回答拒绝/redact；单挂起由 ask 结构保证）；`Tests/desktop/worker/subagent-orchestration-fixture.test.ts`（歧义任务先问后做，裁定记入收据） |
+| I8 | `Tests/desktop/worker/remote-file-io.test.ts`（>64MiB download 无 maxBytes、显式预算仍生效、活动性超时接线、ls 游标分页）；`Tests/desktop/worker/manual-sftp.test.ts`（>1GiB sparse 恒等、>16 文件批、预哈希核对、staging 清理、SSH 连接绑定） |
+| I9 | 本节 §17 埋点：终态 `usage` 盖章持久化可统计；`Tests/desktop/worker/local-agent-manager.test.ts`（纯单步 read 标志、bash/ask 不标、killed 计数、recycled/interrupted 盖章）；`Tests/adapters/pi-local-agent-session.test.ts`（tool/phase 镜像漂移守卫） |
