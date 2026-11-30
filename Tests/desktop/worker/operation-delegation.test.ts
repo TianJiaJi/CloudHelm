@@ -2,7 +2,6 @@ import { expect, it } from 'vitest';
 import type { SafetyGate, TerminalManager } from '@cloudhelm/application';
 import type { OperationExecutor, ProposedOperation } from '@cloudhelm/core';
 import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
-import { createRemoteTools } from '../../../apps/desktop/src/worker/remote-tools.js';
 import { createFileTool } from '../../../apps/desktop/src/worker/file-tool.js';
 import { createShellTool } from '../../../apps/desktop/src/worker/shell-tool.js';
 import { ShellRuntime } from '../../../apps/desktop/src/worker/shell-runtime.js';
@@ -18,7 +17,6 @@ const host: RuntimeHost = { id: 'host', label: 'fixture', address: '192.0.2.1', 
 function baseDeps(runOperation: RemoteToolDependencies['runOperation']) {
   return {
     hosts: [host],
-    localFiles: { hasScopes: true, read: async () => ({ data: Buffer.from('payload'), scope: { path: 'C:\\selected' } }) },
     ensureTerminal: async () => 'terminal-1',
     scope: (_host: RuntimeHost, terminalId: string, cwd?: string) => ({ taskId: 'task', hostId: 'host', cwd: cwd ?? '/',
       runAs: 'user', loginAs: 'user', terminalId, terminalGeneration: 1, policyRevision: 1,
@@ -73,12 +71,11 @@ it('stamps the structural file operations with their own delegations and tool ca
   const file = createFileTool(deps, {} as SafetyGate, { io });
   await file.execute('write-call', { action: 'write', hostId: 'host', path: '/srv/b', content: 'text' });
   await file.execute('delete-call', { action: 'delete', hostId: 'host', path: '/srv/a' });
-  const upload = createRemoteTools(deps, {} as SafetyGate).find((item) => item.name === 'upload_selected_file')!;
-  await upload.execute('upload-call', { hostId: 'host', localPath: 'C:\\selected\\a.bin', remotePath: '/srv/a.bin' } as never);
-  const [write, remove, uploadOp] = dispatched;
+  await file.execute('mkdir-call', { action: 'mkdir', hostId: 'host', path: '/srv/c' });
+  const [write, remove, mkdir] = dispatched;
   expect(write).toMatchObject({ kind: 'write-file', path: '/srv/b', toolCallId: 'write-call' });
   expect(remove).toMatchObject({ kind: 'delete-path', path: '/srv/a', toolCallId: 'delete-call' });
-  expect(uploadOp).toMatchObject({ kind: 'upload', remotePath: '/srv/a.bin', toolCallId: 'upload-call' });
+  expect(mkdir).toMatchObject({ kind: 'command', toolCallId: 'mkdir-call' });
   for (const operation of dispatched) {
     expect(operation.delegationId).toMatch(UUID);
   }

@@ -8,10 +8,7 @@ export function observeProgressTools(tools: BusinessTool[], progress: TaskProgre
   return tools.map((tool) => ({ ...tool, execute: async (id, args, signal) => {
     const result = await tool.execute(id, args, signal);
     if (signal?.aborted || result.isError) return result;
-    const input = args as Record<string, unknown>;
-    if (tool.name === 'read_selected_text_file' || tool.name === 'list_selected_directory') {
-      progress.observe(tool.name, JSON.stringify([input.path, result.content]));
-    } else if (tool.name === 'read_operation_log' && result.details && typeof result.details === 'object') {
+    if (tool.name === 'read_operation_log' && result.details && typeof result.details === 'object') {
       const details = result.details as Record<string, unknown>;
       const source = operations().find((operation) => operation.id === details.operationId);
       if (source && details.kind === 'operation-log' && details.availability === 'available' && typeof details.sha256 === 'string') {

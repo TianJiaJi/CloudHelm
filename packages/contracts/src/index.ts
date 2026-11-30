@@ -453,7 +453,6 @@ export interface ExecutionView {
 
 export { sharesHostRiskDomain, type HostRiskBindingView } from './host-risk.js';
 
-export type { SubagentView } from './subagent.js';
 export type {
   SubagentAgentKind, SubagentAgentRecord, SubagentAgentStatus, SubagentActionEvent, SubagentAnswerPayload,
   SubagentArtifactPushResult, SubagentPendingQuestion, SubagentPrepareReceipt, SubagentReceipt, SubagentReceiptArtifact,
@@ -464,7 +463,6 @@ export type {
 } from './subagent-resources.js';
 
 export interface AppSnapshot {
-  subagents?: import('./subagent.js').SubagentView[];
   subagentAgents?: import('./subagent-agent.js').SubagentAgentRecord[];
   /** Latest mirrored subagent actions per agent (ring, capped); complete
    * originals stay only in the per-agent session.jsonl (replayable). */
@@ -522,7 +520,6 @@ export interface HostCapabilityProfile {
 export type AppEvent =
   | { type: 'skill-draft-proposed'; taskId: string; draft: import('./skills.js').SkillDraftInput }
   | { type: 'skill-library-changed' }
-  | { type: 'subagent-run'; taskId: string; value: import('./subagent.js').SubagentView }
   | { type: 'subagent-agent'; taskId: string; value: import('./subagent-agent.js').SubagentAgentRecord }
   | { type: 'subagent-action'; taskId: string; value: import('./subagent-agent.js').SubagentActionEvent }
   | { type: 'agent-lifecycle'; taskId: string; value: import('./agent-lifecycle.js').AgentLifecycleObservation }

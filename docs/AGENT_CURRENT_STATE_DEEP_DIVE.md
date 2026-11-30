@@ -76,7 +76,7 @@ tools: observeProgressTools([
 | 2 | `manage_service` | 对**已存在**的 systemd 服务做 `inspect` / `logs`(80 行 journal) / `restart`（restart 是 preflight→restart→check 三段式，每段独立审核）。参数：`hostId, unit, action, privilege?, sudo?, sessionId?` | 不安装服务；重启无回滚；重启后比对 InvocationID/ActiveState/Result 才报 active | [service-tool.ts:20-93](../apps/desktop/src/worker/service-tool.ts#L20-L93) |
 | 3 | `stop_remote_job` | 请求向一个本会话拥有的、正在运行的后台作业发 SIGINT。参数只有 `hostId, jobId` | 不接受 PID/信号/任意 shell；逐字段校验终端代次与身份；信号确认 ≠ 进程退出 | [background-job-tool.ts:14-52](../apps/desktop/src/worker/background-job-tool.ts#L14-L52) |
 
-### 2.2 远程文件（8 个 + 1 个僵尸）
+### 2.2 远程文件（7 个 + 1 个僵尸）
 
 | # | 工具名 | 功能 | 关键边界 | 定义位置 |
 | --- | --- | --- | --- | --- |
@@ -91,38 +91,34 @@ tools: observeProgressTools([
 | 12 | ~~`edit_remote_file`~~ | **已物理删除（Phase 0 P0-4）**：工具文件、注册表项与提示词投影一并移除 | 清除死路 | [AGENT_REFACTOR_ROADMAP.md](AGENT_REFACTOR_ROADMAP.md) |
 | 13 | `write_remote_file` | SFTP 创建**新** UTF-8 文件（≤1 MiB，父目录须存在） | **拒绝覆盖已有文件**（ACL/xattr 保留未验证）；`expectedSha256` 直接报错；sudo/su 不提升 SFTP | [remote-tools.ts:86-106](../apps/desktop/src/worker/remote-tools.ts#L86-L106) |
 | 14 | `delete_remote_file` | 删除常规文件并保留私有内容副本 | 拒绝目录/符号链接；副本不含元数据 | [remote-tools.ts:107-119](../apps/desktop/src/worker/remote-tools.ts#L107-L119) |
-| 15 | `upload_selected_file` | 把用户本地选中的文件（≤1 MiB）上传到远程**新**路径 | 本地范围校验 + 上传前 sha256 复核；拒绝覆盖 | [remote-tools.ts:136-153](../apps/desktop/src/worker/remote-tools.ts#L136-L153) |
 
-### 2.3 本地文件（2 个，仅限用户显式选择的范围）
+### 2.3 本地文件（0 个，选区工具已随子代理 v1.5 P9 退役）
 
-| # | 工具名 | 功能 | 关键边界 | 定义位置 |
-| --- | --- | --- | --- | --- |
-| 16 | `list_selected_directory` | 分页列举用户授权的本地目录（每页 ≤200 项/50 KiB，游标翻页） | `deferred`；每页重新校验授权；不跟随符号链接 | [remote-tools.ts:120-133](../apps/desktop/src/worker/remote-tools.ts#L120-L133) |
-| 17 | `read_selected_text_file` | 分页读取用户授权的本地文本（≤1 MiB，UTF-8，绝对路径） | `deferred`；复用 Pi read 实现但走受限回调 | [pi-selected-read.ts:8](../packages/adapters/src/pi-selected-read.ts#L8) |
+主 agent 不持有任何本地文件工具；本地读/列/上传统一走子代理 delegate 五件套（spawn 简报引用选区路径），产物经 `push_artifact` 受控推送。选区（`task.localScopes`）仅保留为提示词投影事实。
 
 ### 2.4 上下文与历史（3 个）
 
 | # | 工具名 | 功能 | 关键边界 | 定义位置 |
 | --- | --- | --- | --- | --- |
-| 18 | `query_operation_history` | 搜索本会话（含压缩前）的所有操作/观察记录，按词面匹配，新→旧分页 | access=`query`；历史成功 ≠ 当前状态；结果 ≤32 KiB | [workspace-context.ts:105-114](../apps/desktop/src/worker/workspace-context.ts#L105-L114) |
-| 19 | `inspect_host_environment` | 只读观察已连接主机的 OS/架构/登录目录/工具存在性与就绪度（docker/systemctl 是否真应答过） | 不连接、不提权、不读秘密环境变量；缓存可旧 5 秒 | [workspace-context.ts:116-127](../apps/desktop/src/worker/workspace-context.ts#L116-L127) |
-| 20 | `read_operation_log` | 按游标分页读取本会话某操作的脱敏输出（≤50 KiB/页） | 只允许本会话 operationId；缺日志是显式状态，不得为补输出重放操作 | [operation-log-tool.ts:11-59](../apps/desktop/src/worker/operation-log-tool.ts#L11-L59) |
+| 15 | `query_operation_history` | 搜索本会话（含压缩前）的所有操作/观察记录，按词面匹配，新→旧分页 | access=`query`；历史成功 ≠ 当前状态；结果 ≤32 KiB | [workspace-context.ts:105-114](../apps/desktop/src/worker/workspace-context.ts#L105-L114) |
+| 16 | `inspect_host_environment` | 只读观察已连接主机的 OS/架构/登录目录/工具存在性与就绪度（docker/systemctl 是否真应答过） | 不连接、不提权、不读秘密环境变量；缓存可旧 5 秒 | [workspace-context.ts:116-127](../apps/desktop/src/worker/workspace-context.ts#L116-L127) |
+| 17 | `read_operation_log` | 按游标分页读取本会话某操作的脱敏输出（≤50 KiB/页） | 只允许本会话 operationId；缺日志是显式状态，不得为补输出重放操作 | [operation-log-tool.ts:11-59](../apps/desktop/src/worker/operation-log-tool.ts#L11-L59) |
 
 ### 2.5 计划、澄清与核验（4 个）
 
 | # | 工具名 | 功能 | 关键边界 | 定义位置 |
 | --- | --- | --- | --- | --- |
-| 21 | `update_plan` | 发布/更新 UI 可见的计划步骤（≤20 步，pending/running/done/blocked） | 纯展示，不执行不授权任何事 | [work-journal.ts:92-100](../apps/desktop/src/worker/work-journal.ts#L92-L100) |
-| 22 | `record_reconciled_result` | 对"未知结果/可能部分生效"的操作，引用**更新的同主机成功只读观察**作为证据，记录核验结论（succeeded/failed + 说明） | 证据必须更新、同主机、只读、成功；运行中的原操作不能解锁；不授权后续变更 | [reconciliation-tool.ts:15-66](../apps/desktop/src/worker/reconciliation-tool.ts#L15-L66) |
-| 23 | `ask_user` | 向用户提 1–3 个澄清问题（Pi 扩展，经 ASK_CHANNEL 事件桥接到后端 ClarificationCoordinator） | 必须单独成批调用；超时/取消/沉默都不是答案；不用于收集密码 | [pi-extensions/ask-user/index.ts:23](../packages/adapters/src/pi-extensions/ask-user/index.ts#L23)，桥接 [pi-session.ts:49-52](../packages/adapters/src/pi-session.ts#L49-L52) |
-| 24 | `submit_verification` | **存在但被过滤不注册**（`journal.tools().filter(name !== 'submit_verification')`）。代码保留用于兼容旧记录 | 新会话模型拿不到这个工具 | [work-journal.ts:104-173](../apps/desktop/src/worker/work-journal.ts#L104-L173)，过滤点 [task-runner.ts:184](../apps/desktop/src/worker/task-runner.ts#L184) |
+| 18 | `update_plan` | 发布/更新 UI 可见的计划步骤（≤20 步，pending/running/done/blocked） | 纯展示，不执行不授权任何事 | [work-journal.ts:92-100](../apps/desktop/src/worker/work-journal.ts#L92-L100) |
+| 19 | `record_reconciled_result` | 对"未知结果/可能部分生效"的操作，引用**更新的同主机成功只读观察**作为证据，记录核验结论（succeeded/failed + 说明） | 证据必须更新、同主机、只读、成功；运行中的原操作不能解锁；不授权后续变更 | [reconciliation-tool.ts:15-66](../apps/desktop/src/worker/reconciliation-tool.ts#L15-L66) |
+| 20 | `ask_user` | 向用户提 1–3 个澄清问题（Pi 扩展，经 ASK_CHANNEL 事件桥接到后端 ClarificationCoordinator） | 必须单独成批调用；超时/取消/沉默都不是答案；不用于收集密码 | [pi-extensions/ask-user/index.ts:23](../packages/adapters/src/pi-extensions/ask-user/index.ts#L23)，桥接 [pi-session.ts:49-52](../packages/adapters/src/pi-session.ts#L49-L52) |
+| 21 | `submit_verification` | **存在但被过滤不注册**（`journal.tools().filter(name !== 'submit_verification')`）。代码保留用于兼容旧记录 | 新会话模型拿不到这个工具 | [work-journal.ts:104-173](../apps/desktop/src/worker/work-journal.ts#L104-L173)，过滤点 [task-runner.ts:184](../apps/desktop/src/worker/task-runner.ts#L184) |
 
 ### 2.6 Pi 内置查询工具（2 个，经策略收口）
 
 | # | 工具名 | 功能 | 关键边界 | 定义位置 |
 | --- | --- | --- | --- | --- |
-| 25 | `tool_search` | 搜索并加载当前被授权的 `deferred` 工具（发现 ≠ 授权，调用时再校验） | 查询词 ≤200 字符，≤8 条结果；无外部 MCP/本地 shell | [pi-query-policy.ts:109-117](../packages/adapters/src/pi-query-policy.ts#L109-L117) |
-| 26 | `codemode` | 让模型写一段 JS 编排**多个 access='query' 的只读工具**（15 秒超时、32 次调用、4 并发、4096 输出 token） | 只能调 query 类工具；禁止 `@options` 行；缓存槽只接受授权的引用 ID 与游标 | [pi-query-policy.ts:118-183](../packages/adapters/src/pi-query-policy.ts#L118-L183) |
+| 22 | `tool_search` | 搜索并加载当前被授权的 `deferred` 工具（发现 ≠ 授权，调用时再校验） | 查询词 ≤200 字符，≤8 条结果；无外部 MCP/本地 shell | [pi-query-policy.ts:109-117](../packages/adapters/src/pi-query-policy.ts#L109-L117) |
+| 23 | `codemode` | 让模型写一段 JS 编排**多个 access='query' 的只读工具**（15 秒超时、32 次调用、4 并发、4096 输出 token） | 只能调 query 类工具；禁止 `@options` 行；缓存槽只接受授权的引用 ID 与游标 | [pi-query-policy.ts:118-183](../packages/adapters/src/pi-query-policy.ts#L118-L183) |
 
 **明确没有开放的能力**：Pi 内置任意 Bash、任意本地文件读写、自动扩展/技能发现、MCP。见 [CURRENT_ARCHITECTURE_MAP.md:448](CURRENT_ARCHITECTURE_MAP.md#L448)。
 

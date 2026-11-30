@@ -8,7 +8,6 @@ import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
 import { operationPreview } from '../../../apps/desktop/src/worker/operation-preview.js';
 import { FileEditService } from '../../../apps/desktop/src/worker/file-edit-service.js';
 import { FileOperationExecutor } from '../../../apps/desktop/src/worker/file-operation-executor.js';
-import { LocalFileAccess } from '../../../apps/desktop/src/worker/local-file-access.js';
 import type { RemoteToolDependencies } from '../../../apps/desktop/src/worker/remote-tool-dependencies.js';
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 afterEach(() => vi.restoreAllMocks());
@@ -51,7 +50,7 @@ function fixture() {
       decided: async (id, decision) => { Object.assign(operations.find((item) => item.id === id)!, { ruleId: decision.ruleId, status: decision.verdict === 'allow' ? 'running' : 'denied' }); },
       completed: async (result) => { Object.assign(operations.find((item) => item.id === result.operationId)!, result); }
     } });
-  const deps: RemoteToolDependencies = { taskId: 'task', hosts: [host], controlledFiles: true, localFiles: new LocalFileAccess([]),
+  const deps: RemoteToolDependencies = { taskId: 'task', hosts: [host], controlledFiles: true,
     ensureTerminal: async () => terminalId, scope, fileBinding: () => generation, fileOperations: () => operations,
     runOperation: async (target, operation, signal, _label, onFileInspection) => {
       const outcome = await target.execute(operation, signal, false, { onFileInspection });

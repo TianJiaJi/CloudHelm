@@ -583,7 +583,6 @@ export class AppState {
     | { type: 'host-status'; hostId: string; status: HostView['status'] }): void {
     if (!this.acceptsEvent(event)) return;
     switch (event.type) {
-      case 'subagent-run':
       case 'subagent-agent':
       case 'subagent-action':
         if (!this.tasks.has(event.taskId) || !this.subagents.record(event)) return;
@@ -752,8 +751,6 @@ export class AppState {
     this.revalidatePreparations?.();
     this.emit({ type: 'snapshot', value: this.snapshot() });
   }
-
-  runningSubagent(taskId: string, id: string): boolean { return this.subagents.canStop(taskId, id); }
 
   subagentAgentLive(taskId: string, agentId: string): boolean { return this.subagents.agentLive(taskId, agentId); }
 

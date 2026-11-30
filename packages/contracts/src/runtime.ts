@@ -44,7 +44,6 @@ export type RuntimeCall =
   | { method: 'test-model'; profile: RuntimeProfile }
   | { method: 'set-conversation-model'; taskId: string; profile: RuntimeProfile }
   | { method: 'stop-operation'; taskId: string }
-  | { method: 'stop-subagent'; taskId: string; id: string }
   | { method: 'spawn-subagent'; taskId: string; briefing: string; targetHostId: string; kind: import('./subagent-agent.js').SubagentAgentKind }
   | { method: 'send-subagent'; taskId: string; agentId: string; message: string }
   | { method: 'kill-subagent'; taskId: string; agentId: string }

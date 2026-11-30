@@ -410,14 +410,13 @@ flowchart TD
 | [agent-prompt.ts](../apps/desktop/src/worker/agent-prompt.ts)                         | 生成系统提示和执行规范：当前主机、本地范围、下一步选择、逐动作执行、权限和证据要求；提示不是安全边界本身。                                                                          |
 | [agent-authorization.ts](../apps/desktop/src/worker/agent-authorization.ts)           | 将后端当前授权主机、身份与策略等投影为模型可读授权段，供每次请求的系统上下文使用。                                                                                                  |
 | [remote-tool-dependencies.ts](../apps/desktop/src/worker/remote-tool-dependencies.ts) | 远端工具所需依赖接口：授权主机、本地材料、终端／root 会话、scope 构建和统一操作执行。                                                                                               |
-| [remote-tools.ts](../apps/desktop/src/worker/remote-tools.ts)                         | 定义 run_remote、write_remote_file、delete_remote_file、upload_selected_file、本地选择范围列举／读取、request_root_session；注册 manage_service。工具构造操作，不自己绕开审核执行。 |
+| [remote-tools.ts](../apps/desktop/src/worker/remote-tools.ts)                         | 定义 run_remote、write_remote_file、delete_remote_file、request_root_session；注册 manage_service。工具构造操作，不自己绕开审核执行。 |
 | [service-tool.ts](../apps/desktop/src/worker/service-tool.ts)                         | 已有 systemd 服务的检查／日志／重启流程；重启前检查 loaded／CanStart／NeedDaemonReload／Job，重启后比较 InvocationID、active、Result、Job。每一步走统一操作入口。                   |
 | [work-journal.ts](../apps/desktop/src/worker/work-journal.ts)                         | update_plan、read_operation_log、record_reconciled_result；submit_verification 仅兼容内部旧入口，Runner 不注册；自动事实记录、显式轮次及历史 V3 补充；核对观察归属、预期绑定、未决结果和报告敏感内容。                            |
 | [recovery-context.ts](../apps/desktop/src/worker/recovery-context.ts)                 | 判断未决操作，按 verify／report／interrupted／model 原因构造恢复上下文；只注入紧凑操作引用，明确禁止自动重放。                                                                      |
 | [approval-presentation.ts](../apps/desktop/src/worker/approval-presentation.ts)       | 把审核请求转成审批卡标题、风险解释和恢复提示，面向当前精确操作而非旧任务目标。                                                                                                      |
 | [operation-feedback.ts](../apps/desktop/src/worker/operation-feedback.ts)             | 给模型格式化结果：操作 ID、退出码、认证、失败类型、副作用、输出尾部与下一步建议，区分权限失败／无副作用／未知锁。                                                                   |
-| [file-operation-executor.ts](../apps/desktop/src/worker/file-operation-executor.ts)   | 审核后的 SFTP 写入／删除／上传；再查终端与连接代次、上传大小／摘要、实时授权；区分未开始与可能部分写入。命令分支交给认证桥。                                                        |
-| [local-file-access.ts](../apps/desktop/src/worker/local-file-access.ts)               | 只访问用户明确选中的文件／目录；真实路径与范围检查、符号链接限制、常规文件和大小限制；目录最多列 200 项。                                                                           |
+| [file-operation-executor.ts](../apps/desktop/src/worker/file-operation-executor.ts)   | 审核后的 SFTP 写入／删除；再查终端与连接代次、实时授权；区分未开始与可能部分写入。命令分支交给认证桥；upload 请求已退役，直接拒绝且不派发。 |
 | [operation-input-plan.ts](../apps/desktop/src/worker/operation-input-plan.ts)         | 从 Bash 分析结果识别可支持的 sudo／APT 输入计划；仅最新完整、无删除等风险的 APT 摘要允许有界自动确认。                                                                              |
 | [operation-input-bridge.ts](../apps/desktop/src/worker/operation-input-bridge.ts)     | OperationExecutor 装饰器：连接认证事件、sudo 私密回答、短期凭据缓存与 APT 确认；生命周期结束／接管时清理。                                                                          |
 | [privileged-access.ts](../apps/desktop/src/worker/privileged-access.ts)               | TaskRunner 可用的任务级提权接口：请求、取得终端、身份 scope、归属检查及关闭。                                                                                                       |
@@ -434,9 +433,6 @@ flowchart TD
 | `run_remote`               | 在授权主机的受控终端执行命令                   | SafetyGate；绑定 cwd、身份、主机、终端；可指定已建立 root session         |
 | `write_remote_file`        | 通过 SFTP 写 UTF-8 文件                        | SafetyGate；最大 1 MiB；父目录须存在；已有常规文件保留恢复副本            |
 | `delete_remote_file`       | 删除常规文件并留副本                           | SafetyGate；拒绝目录与符号链接                                            |
-| `upload_selected_file`     | 将用户选中的本地文件上传                       | SafetyGate；最大 1 MiB；本地范围与审核后内容摘要复核                      |
-| `list_selected_directory`  | 列举用户授权的本地目录                         | LocalFileAccess；最多 200 项，不是任意本地浏览                            |
-| `read_selected_text_file`  | 分页读取用户授权的本地文本，复用 Pi read 实现  | 最大 1 MiB、UTF-8、绝对路径；自定义受限读取回调，不是完整 Pi 文件系统权限 |
 | `request_root_session`     | 用户确认受控提权上下文，默认 prepared sudo             | 先确认与身份验证；不会顺便执行所提的业务命令；后续逐条审核                |
 | `manage_service`           | 已有 systemd 服务 inspect／restart／logs       | 严格 `.service` 名；每一步独立审核；日志 80 行；不装服务                |
 | `update_plan`              | 更新界面可见计划                               | 只记录计划，不执行／授权远端动作                                          |
@@ -445,7 +441,7 @@ flowchart TD
 | `submit_verification`（历史兼容） | 常规工具已移除，保留旧目标解释及恢复说明              | 不执行命令、不解除写锁；输出／文件检查及模型判断分开；不得改执行前预期              |
 | `ask_user`                 | 提出 1–3 个需求澄清问题                       | 后端 coordinator 关联请求、回答、取消与过期；不用于秘密认证               |
 
-**没有开放的默认能力：** Pi 内置任意 Bash／写文件／编辑工具、用户／项目自动扩展发现、任意本地路径读取。普通用户通过系统选择器授予资料范围，不会因此授予本地执行权。
+**没有开放的默认能力：** Pi 内置任意 Bash／写文件／编辑工具、用户／项目自动扩展发现、任意本地路径读取。主 agent 没有任何本地文件工具：本地读、列举与上传统一走子代理（spawn 简报引用选区路径），产物仅经 `push_artifact` 受控推送。选区（`task.localScopes`）只作为提示词投影与简报事实，不构成工具层授权。
 
 ## 9. 逐文件地图：Application
 
@@ -502,7 +498,6 @@ flowchart TD
 | [pi-session-storage.ts](../packages/adapters/src/pi-session-storage.ts) | SessionManager 新建／恢复；严格检查 JSONL 单一绑定、header、entry ID／父链、消息和压缩元数据；损坏拒绝恢复，不降级为空会话。                                              |
 | [pi-reasoning.ts](../packages/adapters/src/pi-reasoning.ts)             | 从真实 AssistantMessage 提取可见 thinking／摘要，处理不可用和脱敏；合并流式更新，签名／加密载荷不作展示内容。                                                             |
 | [pi-content-model.ts](../packages/adapters/src/pi-content-model.ts)     | 实现 ContentModelPort：保守文本容量估算和无工具独立摘要请求，为长引用发送准备服务。                                                                                       |
-| [pi-selected-read.ts](../packages/adapters/src/pi-selected-read.ts)     | 使用 Pi 原生 read 的分页／截断逻辑，但读取数据由 CloudHelm 已选范围回调提供。                                                                                             |
 | [ai-risk-evaluator.ts](../packages/adapters/src/ai-risk-evaluator.ts)   | AiRiskEvaluator 与 PiReviewClient：将操作、分析和有限上下文送给显式选择的 Jev／当前／指定模型独立判断；异常／不确定交给 SafetyGate 转人工，不暗换审核来源。               |
 
 ### 11.2 内置 ask-user 扩展
@@ -635,7 +630,6 @@ flowchart LR
 | [worker/request-business-facts.ts](../apps/desktop/src/worker/request-business-facts.ts) | 每次请求前的权威业务事实投影。 |
 | [worker/risk-acceptance.ts](../apps/desktop/src/worker/risk-acceptance.ts) | 显式风险接受事实的归属与投影，不把接受变为成功证据。 |
 | [worker/runtime-facts.ts](../apps/desktop/src/worker/runtime-facts.ts) | 当前操作、影响和可用观察的运行期事实整理。 |
-| [worker/selected-directory-page.ts](../apps/desktop/src/worker/selected-directory-page.ts) | 选定本地目录的有界扫描、稳定游标与分页。 |
 | [worker/task-completion.ts](../apps/desktop/src/worker/task-completion.ts) | 回答收尾与暂停原因判定，缺可选模型报告不制造填写门槛。 |
 | [worker/task-context.ts](../apps/desktop/src/worker/task-context.ts) | TaskRunner 的上下文服务与消息准备接口。 |
 | [worker/task-input-authorization.ts](../apps/desktop/src/worker/task-input-authorization.ts) | 真正用户输入的授权边界，不把历史投影当新输入。 |
@@ -680,7 +674,6 @@ flowchart LR
 | [adapters/model-request-retry.ts](../packages/adapters/src/model-request-retry.ts) | 固定 HTTP 路线的有限安全重试，不重放工具。 |
 | [adapters/pi-context-budget.ts](../packages/adapters/src/pi-context-budget.ts) | Pi 原生上下文统计、压缩与容量适配。 |
 | [adapters/review-intent.ts](../packages/adapters/src/review-intent.ts) | 独立审核可见的用户意图、澄清及截断披露。 |
-| [adapters/selected-text-page.ts](../packages/adapters/src/selected-text-page.ts) | 选定文本的大小、版本与有界页读取。 |
 | [adapters/session-directory-cleanup.ts](../packages/adapters/src/session-directory-cleanup.ts) | 原生临时会话目录的幂等清理、有限重试与终态警告。 |
 
 ## 14. 判断当前功能时，特别避免这些误读

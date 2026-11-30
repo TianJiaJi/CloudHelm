@@ -2,7 +2,6 @@ import type { ConversationInput, ConversationInputKind, ExecutionTerminalBinding
 import { createAuditedRemoteReader } from './audited-remote-read.js';
 import { createBackgroundJobTool } from './background-job-tool.js';
 import { createProposeSkillTool } from './propose-skill-tool.js';
-import { SubagentTool } from './subagent-tool.js';
 import { createBackgroundOperations, type BackgroundOperations } from './background-operations.js';
 import { createWorkspaceContextTools } from './workspace-context.js';
 import { decideTaskCompletion } from './task-completion.js';
@@ -45,7 +44,6 @@ import { blockedOperationFeedback } from './operation-feedback.js';
 import { createTaskPrompt } from './task-prompt.js';
 import { AGENT_PROMPT_PREFIX } from './agent-prompt.js';
 import { WorkJournal } from './work-journal.js';
-import { LocalFileAccess } from './local-file-access.js';
 import { LogicalContextTracker, createSetDefaultCwdTool } from './logical-context.js';
 import { classifyConnectionLoss, connectionLossText } from './connection-loss.js';
 
@@ -61,7 +59,6 @@ export class TaskRunner {
   private readonly intents: IntentManager;
   private readonly execution: ExecutionScheduler;
   private readonly recovery: RecoveryManager;
-  private readonly localFiles: LocalFileAccess;
   private readonly analyzer = new BashAnalyzer();
   private readonly reviews = new TaskReviewLifetime();
   private agent?: ConversationSession;
@@ -78,7 +75,6 @@ export class TaskRunner {
   private readonly logicalContexts: LogicalContextTracker;
   private readonly recorder: ActionRecorder;
   private readonly shell: ShellRuntime;
-  private readonly subagents: SubagentTool;
   private readonly localAgents: LocalAgentManager;
 
   constructor(
@@ -103,13 +99,6 @@ export class TaskRunner {
     private readonly subagentUpload?: SubagentPushUpload,
     private readonly subagentResources?: () => SubagentResourceSnapshot
   ) {
-    this.subagents = new SubagentTool({ taskId: task.id, assertActive: () => this.assertRemoteActive(),
-      generation: () => this.requestGeneration(), profile: () => this.profile,
-      reserve: async (attempt, signal) => {
-        const budget = await this.budget.reserve(attempt, signal);
-        this.requestCount = Math.max(this.requestCount, budget.totalUsed);
-        this.signals.event({ type: 'task-status', taskId: this.task.id, status: this.status, requestCount: this.requestCount });
-      }, publish: (value) => this.signals.event({ type: 'subagent-run', taskId: this.task.id, value }) });
     const unobservedConnection = randomUUID();
     this.terminalPool = new ConversationTerminalPool(task.id, terminal, openTerminal, (hostId) => {
       const host = this.hosts.find((candidate) => candidate.id === hostId);
@@ -232,7 +221,6 @@ export class TaskRunner {
       this.signals.event({ type: 'operation', value: operation });
       this.publishExecution();
     }, () => this.verificationOperations(), () => this.verification.id, task.report);
-    this.localFiles = new LocalFileAccess(task.localScopes ?? []);
     this.recorder = new ActionRecorder(
       storage ? createJsonlSink(`${storage.directory.replace(/[\\/]+$/u, '')}/actions.jsonl`,
         (error) => this.diagnostic({ event: 'action-recorder.sink-failed', error: String(error), level: 'error' })) : undefined,
@@ -248,7 +236,7 @@ export class TaskRunner {
   private async initializeSession(thinkingLevel?: import('@cloudhelm/core').ThinkingLevel): Promise<void> {
     const gate = this.execution.createGate();
     const selectElevation = this.privileged?.selectElevation;
-    const remoteDeps: RemoteToolDependencies = { hosts: this.hosts, localFiles: this.localFiles,
+    const remoteDeps: RemoteToolDependencies = { hosts: this.hosts,
       taskId: this.task.id, controlledFiles: this.executor.supportsFileTransactions, fileBinding: () => this.requestGeneration(), fileOperations: () => this.operationViews(),
       refused: (tool, code) => this.diagnostic({ event: 'tool.refused', tool, errorCode: code }),
       background: (signal, run) => this.background.withLifetime(signal, run),
@@ -287,7 +275,7 @@ export class TaskRunner {
     const currentSystemPrompt = createTaskPrompt(this.task, this.hosts, () => this.operationViews(), () => this.verificationOperations(), this.privileged, () => this.journal.hasReport(), () => this.intents.snapshot(), () => this.journal.submissionClosed(), this.environment, () => !!this.storage);
     this.agent = await createConversationSession({
       thinkingLevel, profile: this.profile, storage: this.storage,
-      inputSelected: async (input) => { await this.intents.inputSelected(input); this.subagents.select(input.document?.requestId ?? input.id); }, inputDelivered: (id, entryId) => this.intents.inputDelivered(id, entryId),
+      inputSelected: (input) => this.intents.inputSelected(input), inputDelivered: (id, entryId) => this.intents.inputDelivered(id, entryId),
       inputHistoryAllowed: (id) => this.intents.inputHistoryAllowed(id),
       queryReferenceAllowed: (id) => this.execution.hasOperation(id) || this.hosts.some((host) => host.id === id)
         || this.terminalPool.owns(id) || this.execution.operationsSnapshot().some((op) => op.executionJob?.jobId === id),
@@ -304,7 +292,6 @@ export class TaskRunner {
         createGate: (executor) => this.execution.createGate(executor) }),
         ...createWorkspaceContextTools(this.task.id, this.hosts, () => this.operationViews(), this.environment, () => this.assertRemoteActive(),
           () => this.shell.jobSummaries()),
-        this.subagents.tool(),
         ...createDelegateTools(this.localAgents, { storageAvailable: () => !!this.storage }),
         createProposeSkillTool(() => this.assertRemoteActive(), (draft) =>
           this.signals.event({ type: 'skill-draft-proposed', taskId: this.task.id, draft })),
@@ -360,17 +347,15 @@ export class TaskRunner {
     this.setStatus('running');
     try {
       this.intents.beginIntent(deriveInputIntent(initialMessage ?? this.task.goal, document, intent), document?.requestId);
-      this.subagents.select(document?.requestId ?? randomUUID());
       await this.agent.prompt(initialMessage ?? this.task.goal, document);
       if (this.status === 'running') this.finishRun();
     } catch (error) {
       if (this.status === 'running') this.setStatus('failed', error instanceof Error ? error.message : String(error), 'model');
-    } finally { this.subagents.reset(); }
+    }
   }
 
   answerClarification(id: string, answers: unknown): void { this.intents.answerClarification(id, answers); }
   cancelClarification(id: string): void { this.intents.cancelClarification(id); }
-  stopSubagent(id: string): void { this.subagents.stop(id); }
 
   spawnSubagent(briefing: string, targetHostId: string, kind: SubagentAgentKind): { agentId: string } {
     return this.localAgents.spawn({ briefing, targetHostId, kind });
@@ -414,16 +399,14 @@ export class TaskRunner {
   private async continueWithMessage(agent: ConversationSession, text: string, document?: import('@cloudhelm/core').MessageDocument): Promise<void> {
     try {
       await this.recovery.recoveryPreamble(agent);
-      this.subagents.select(document?.requestId ?? randomUUID());
       await agent.prompt(text, document);
       if (this.status === 'running') this.finishRun();
     } catch (error) {
       if (this.status === 'running') this.setStatus('failed', error instanceof Error ? error.message : String(error), 'model');
-    } finally { this.subagents.reset(); }
+    }
   }
 
   pause(): void {
-    this.subagents.reset();
     this.controlVersion++; this.reviews.invalidate('canceled');
     void this.intents.stopInputQueue().catch(() => this.blockRemote('队列停止状态保存失败；请核验后重新发送。'));
     if (!['running', 'waiting-review', 'waiting-user', 'human-control'].includes(this.status)) { void this.agent?.abort(); return; }
@@ -468,7 +451,6 @@ export class TaskRunner {
 
   /** Releases the task's terminals after the conversation has been deleted. */
   dispose(): void {
-    this.subagents.reset();
     this.localAgents.shutdown();
     this.invalidateElevation();
     this.reviews.close();

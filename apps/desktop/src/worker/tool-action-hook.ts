@@ -29,7 +29,7 @@ export function withActionRecording(tools: BusinessTool[], options: {
   const { taskId, recorder, jobEvents } = options;
   return tools.map((tool) => ({ ...tool, execute: async (id: string, args: never, signal?: AbortSignal) => {
     const startedAt = Date.now();
-    const params = ['propose_skill', 'delegate_analysis', 'delegate_spawn', 'delegate_send'].includes(tool.name) ? { content: '[not recorded]' } : args;
+    const params = ['propose_skill', 'delegate_spawn', 'delegate_send', 'delegate_kill', 'delegate_wait', 'delegate_status'].includes(tool.name) ? { content: '[not recorded]' } : args;
     let result: Awaited<ReturnType<BusinessTool['execute']>>;
     try {
       result = await tool.execute(id, args, signal);

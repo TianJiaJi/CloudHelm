@@ -29,6 +29,7 @@ describe('remote authorization and working directories', () => {
       expect(names).toEqual(expect.arrayContaining(['query_operation_history', 'inspect_host_environment', 'shell', 'file']));
       expect(names).not.toContain('read_selected_text_file');
       expect(names).not.toContain('list_selected_directory');
+      expect(names).not.toContain('upload_selected_file');
       const applicability = instructions.split('\n').find((line) => line.startsWith('{"version":1,"tools":'));
       expect(applicability).toBeTruthy();
       expect(JSON.parse(applicability!)).toMatchObject({ tools: { delegate_spawn: false,

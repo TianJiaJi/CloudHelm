@@ -362,7 +362,6 @@ export class WorkerServer {
         if (call.method === 'answer-clarification') return runner.answerClarification(call.requestId, call.answers);
         return runner.cancelClarification(call.requestId);
       }
-      case 'stop-subagent': return this.tasks.get(call.taskId)?.stopSubagent(call.id);
       case 'spawn-subagent': {
         const runner = this.tasks.get(call.taskId);
         if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
