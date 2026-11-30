@@ -20,6 +20,7 @@ import { createAgentSession, createEventBus, DefaultResourceLoader, SettingsMana
 import type { ConversationSession, SessionOptions, SessionProfile } from '@cloudhelm/core';
 import { openSessionStorage } from './pi-session-storage.js';
 import { installSessionModel, isolatedModelRuntime, resolveSessionModel } from './pi-session-model.js';
+import { subagentMcpExtension } from './pi-subagent-resources.js';
 import { description, guidelines } from './pi-extensions/ask-user/prompts.js';
 import { assertUnchangedToolArguments, toPiTool } from './pi-tool-validation.js';
 import { captureRequestPayload } from './pi-request-payload.js';
@@ -51,6 +52,9 @@ export async function createConversationSession(options: SessionOptions): Promis
     } });
     configureWindow(resolveSessionModel(options.profile).model);
     const queryPolicy = new PiQueryPolicy(options);
+    // W4: direct MCP when the task captured attached servers; same extension,
+    // transport and exposure as subagent sessions, and connections stay non-fatal.
+    const mcpExtension = subagentMcpExtension(options.mcpServers ?? []);
     const bus = createEventBus();
     bus.on(ASK_CHANNEL, (data: unknown) => {
       const event = data as AskBridgeEvent;
@@ -60,7 +64,8 @@ export async function createConversationSession(options: SessionOptions): Promis
     const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager: settings, eventBus: bus,
       noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
       systemPrompt: conversationSystemPrompt(options.systemPrompt, options.systemPromptPrefix),
-      extensionFactories: [...queryPolicy.factories(), { name: '@cloudhelm/pi-ask-user', factory: askUser }, {
+      extensionFactories: [...queryPolicy.factories(), ...(mcpExtension ? [mcpExtension] : []),
+        { name: '@cloudhelm/pi-ask-user', factory: askUser }, {
         name: '@cloudhelm/lifecycle', factory: (pi) => {
           pi.on('tool_execution_start', (event) => {
             if (event.parentToolCallId) options.event({ type: 'tool-start', id: event.toolCallId, name: event.toolName,
@@ -127,7 +132,8 @@ class PiConversationSession implements ConversationSession {
     queryPolicy: PiQueryPolicy, private readonly cleanupDirectory: ReturnType<typeof sessionDirectoryCleanup>,
     private readonly applyModel: (profile: SessionProfile) => Promise<void>) {
     this.lifecycle = new PiLifecycle((value) => options.event({ type: 'lifecycle', value }),
-      new Set([...options.tools.map((tool) => tool.name), 'ask_user', 'codemode', 'tool_search']));
+      new Set([...options.tools.map((tool) => tool.name), 'ask_user', 'codemode', 'tool_search']),
+      (name) => queryPolicy.directMcpAllowed(name));
     this.reasoningStream = new PiReasoningStream((value) => options.event({ type: 'reasoning-progress', value }));
     this.textStream = new PiTextStream((value) => options.event({ type: 'text-progress', value }));
     this.active = { ...options.profile };
@@ -178,9 +184,14 @@ class PiConversationSession implements ConversationSession {
     const beforeTool = agent.beforeToolCall;
     agent.beforeToolCall = async (call, signal) => {
       options.assertActive();
-      const schema = toolSchemas.get(call.toolCall.name);
-      if (!schema || !queryPolicy.allowed(call.toolCall.name)) return { block: true, reason: '工具不在当前授权注册表中，未执行。' };
-      assertUnchangedToolArguments(schema, call.toolCall.arguments, call.args);
+      // Direct MCP tools carry server-declared schemas (and pi's resource tools
+      // their own), so only attached-server admission applies; static-registry
+      // tools keep the unchanged-schema pin.
+      if (!queryPolicy.directMcpAllowed(call.toolCall.name)) {
+        const schema = toolSchemas.get(call.toolCall.name);
+        if (!schema || !queryPolicy.allowed(call.toolCall.name)) return { block: true, reason: '工具不在当前授权注册表中，未执行。' };
+        assertUnchangedToolArguments(schema, call.toolCall.arguments, call.args);
+      }
       const asks = call.assistantMessage.content.filter((part) => part.type === 'toolCall'
         && part.name === 'ask_user');
       if (asks.length > 1 || (asks.length && (asks[0]?.type !== 'toolCall' || call.toolCall.name !== asks[0].name))) {

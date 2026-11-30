@@ -426,7 +426,7 @@ export class SqliteStore {
       this.put('conversation-cleanups', taskId, { version: 1, taskId, ...(sessionId ? { sessionId } : {}), createdAt: Date.now() } satisfies ConversationCleanup);
       const candidates = [...referenceIds, ...this.referencePreparations.detachConversation(taskId)];
       const draftCandidates = this.referenceDrafts.detachConversation(taskId);
-      for (const bucket of ['operations', 'messages', 'clarifications', 'verification-reports', 'conversation-inputs', 'subagent-runs']) {
+      for (const bucket of ['operations', 'messages', 'clarifications', 'verification-reports', 'conversation-inputs', 'subagent-runs', 'subagent-agents']) {
         this.removeWhere(bucket, 'taskId', taskId);
       }
       this.removeWhere('message-receipts', 'conversationId', taskId);

@@ -1,7 +1,8 @@
-import type { ConversationInput, ConversationInputKind, ExecutionTerminalBinding, HostEnvironmentAccess } from '@cloudhelm/core';
+import type { ConversationInput, ConversationInputKind, ExecutionTerminalBinding, HostEnvironmentAccess, SubagentSkillDocument } from '@cloudhelm/core';
 import { createAuditedRemoteReader } from './audited-remote-read.js';
 import { createBackgroundJobTool } from './background-job-tool.js';
 import { createProposeSkillTool } from './propose-skill-tool.js';
+import { createReadSkillTool } from './read-skill-tool.js';
 import { createBackgroundOperations, type BackgroundOperations } from './background-operations.js';
 import { createWorkspaceContextTools } from './workspace-context.js';
 import { decideTaskCompletion } from './task-completion.js';
@@ -41,7 +42,8 @@ import { createFileTool } from './file-tool.js';
 import { ShellRuntime } from './shell-runtime.js';
 import { createShellTool } from './shell-tool.js';
 import { blockedOperationFeedback } from './operation-feedback.js';
-import { createTaskPrompt } from './task-prompt.js';
+import { createTaskPrompt, type McpPromptContext } from './task-prompt.js';
+import { withMcpActionRecording } from './mcp-action-recording.js';
 import { AGENT_PROMPT_PREFIX } from './agent-prompt.js';
 import { WorkJournal } from './work-journal.js';
 import { LogicalContextTracker, createSetDefaultCwdTool } from './logical-context.js';
@@ -98,7 +100,7 @@ export class TaskRunner {
     private readonly probeExec?: (hostId: string, command: string) => Promise<{ exitCode: number; output: string }>,
     private readonly fileIo?: RemoteFileIo,
     private readonly subagentUpload?: SubagentPushUpload,
-    private readonly subagentResources?: () => SubagentResourceSnapshot,
+    private readonly subagentResourcesProvider?: () => { resources: SubagentResourceSnapshot; mainAgentMcp: boolean },
     subagentProfile?: RuntimeProfile
   ) {
     const unobservedConnection = randomUUID();
@@ -186,9 +188,10 @@ export class TaskRunner {
       hostExists: (hostId) => this.hosts.some((host) => host.id === hostId),
       localScopes: () => this.task.localScopes ?? [],
       downloadDirectory: () => this.storage ? `${this.storage.directory.replace(/[\\/]+$/u, '')}/downloads` : undefined,
-      resources: () => this.subagentResources?.() ?? EMPTY_SUBAGENT_RESOURCES,
+      resources: () => this.subagentResourcesProvider?.().resources ?? EMPTY_SUBAGENT_RESOURCES,
       event: (event) => this.signals.event(event),
       parentTurnActive: () => this.agent?.isStreaming === true,
+      diagnostic: (event) => this.diagnostic(event),
       ...(this.subagentUpload ? { push: {
         upload: this.subagentUpload,
         ensureTerminal: (hostId) => this.ensureTerminal(hostId),
@@ -236,6 +239,16 @@ export class TaskRunner {
       assertActive: () => this.assertRemoteActive(), probeExec });
   }
 
+  /** W4: shared resource snapshot getters — one provider feeds subagents, the
+   *  skills index and the direct-MCP prompt context alike. */
+  private currentSkills(): SubagentSkillDocument[] {
+    return this.subagentResourcesProvider?.().resources.skills ?? [];
+  }
+  private mcpPromptContext(): McpPromptContext {
+    const current = this.subagentResourcesProvider?.();
+    return { direct: current?.mainAgentMcp === true, servers: current?.resources.mcpServers ?? [] };
+  }
+
   private async initializeSession(thinkingLevel?: import('@cloudhelm/core').ThinkingLevel): Promise<void> {
     const gate = this.execution.createGate();
     const selectElevation = this.privileged?.selectElevation;
@@ -275,9 +288,13 @@ export class TaskRunner {
     const remoteTools = [...createRemoteTools(remoteDeps, gate),
       ...(this.fileIo ? [createFileTool(remoteDeps, gate, { io: this.fileIo,
         downloadDirectory: this.storage ? `${this.storage.directory.replace(/[\\/]+$/u, '')}/downloads` : undefined })] : [])];
-    const currentSystemPrompt = createTaskPrompt(this.task, this.hosts, () => this.operationViews(), () => this.verificationOperations(), this.privileged, () => this.journal.hasReport(), () => this.intents.snapshot(), () => this.journal.submissionClosed(), this.environment, () => !!this.storage);
+    // W4: one snapshot per session creation — the direct-MCP switch and the
+    // connector list only take effect for newly created conversations.
+    const mcp = this.mcpPromptContext();
+    const currentSystemPrompt = createTaskPrompt(this.task, this.hosts, () => this.operationViews(), () => this.verificationOperations(), this.privileged, () => this.journal.hasReport(), () => this.intents.snapshot(), () => this.journal.submissionClosed(), this.environment, () => !!this.storage, () => this.currentSkills(), () => mcp);
     this.agent = await createConversationSession({
       thinkingLevel, profile: this.profile, storage: this.storage,
+      mcpServers: mcp.direct ? mcp.servers : undefined,
       inputSelected: (input) => this.intents.inputSelected(input), inputDelivered: (id, entryId) => this.intents.inputDelivered(id, entryId),
       inputHistoryAllowed: (id) => this.intents.inputHistoryAllowed(id),
       queryReferenceAllowed: (id) => this.execution.hasOperation(id) || this.hosts.some((host) => host.id === id)
@@ -296,8 +313,9 @@ export class TaskRunner {
         ...createWorkspaceContextTools(this.task.id, this.hosts, () => this.operationViews(), this.environment, () => this.assertRemoteActive(),
           () => this.shell.jobSummaries()),
         ...createDelegateTools(this.localAgents, { storageAvailable: () => !!this.storage }),
+        createReadSkillTool(() => this.currentSkills()),
         createProposeSkillTool(() => this.assertRemoteActive(), (draft) =>
-          this.signals.event({ type: 'skill-draft-proposed', taskId: this.task.id, draft })),
+          this.signals.event({ type: 'skill-draft-proposed', taskId: this.task.id, draft, origin: 'main' })),
         ...this.journal.tools().filter((tool) => tool.name !== 'submit_verification')], this.progress, () => this.operationViews()),
         { taskId: this.task.id, recorder: this.recorder, jobEvents: () => this.drainJobEvents() }),
       clarification: { ask: (id, questions, signal) => {
@@ -328,10 +346,10 @@ export class TaskRunner {
           model: { provider: profile.provider, modelId: profile.modelId }, purpose, roundId, logicalRequestId: attempt.logicalRequestId, attempt: attempt.attempt, transport: attempt.transport, request: this.requestCount, createdAt: Date.now() });
         this.signals.event({ type: 'task-status', taskId: this.task.id, status: this.status, requestCount: this.requestCount });
       },
-      event: taskSessionEvents(this.task.id, { event: (event) => this.signals.event(event), usageBudget: () => this.agent ? this.preparationSnapshot().budget : undefined,
+      event: withMcpActionRecording(this.recorder, this.task.id, taskSessionEvents(this.task.id, { event: (event) => this.signals.event(event), usageBudget: () => this.agent ? this.preparationSnapshot().budget : undefined,
         request: () => ({ count: this.requestCount, started: this.requestStarted }), activity: () => this.publishExecution(),
         compactionFailed: (error) => { if (this.status === 'running') this.setStatus('paused', error); },
-        diagnostic: (event) => this.diagnostic(event), replay: (record) => this.signals.replay?.(record), turnEnd: () => this.progress.endTurn() })
+        diagnostic: (event) => this.diagnostic(event), replay: (record) => this.signals.replay?.(record), turnEnd: () => this.progress.endTurn() }))
     });
   }
 

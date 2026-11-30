@@ -3,6 +3,7 @@ import { isBundledSkill, listSkills, setSkillEnabled } from './skill-settings.js
 import { decideSkillDraft, listSkillDrafts, stageSkillDraft } from './skill-drafts.js';
 import { registerSkillImportIpc } from './skill-import-ipc.js';
 import { registerMcpSettingsIpc } from './mcp-settings.js';
+import { agentMcpEnabled, registerAgentMcpSettingsIpc } from './agent-mcp-settings.js';
 import { subagentResourceSnapshot } from './subagent-resources.js';
 import { acquireProfileLock } from './profile-instance.js';
 import { resumeConversationCleanup } from './conversation-cleanup.js';
@@ -85,7 +86,7 @@ function publish(event: AppEvent): void {
  *  snapshot, and the next settings change or startup re-pushes. */
 async function pushSubagentResources(): Promise<void> {
   if (!runtime || !store) return;
-  try { await runtime.call({ method: 'update-subagent-resources', snapshot: subagentResourceSnapshot(store) }); }
+  try { await runtime.call({ method: 'update-subagent-resources', snapshot: subagentResourceSnapshot(store), mainAgentMcp: agentMcpEnabled(store) }); }
   catch { /* 推送失败不阻塞设置变更：下次变更或启动时会重新推送 */ }
 }
 
@@ -140,6 +141,7 @@ function registerIpc(): void {
   ipcMain.handle('cloudhelm:app-version', () => app.getVersion());
   ipcMain.handle('cloudhelm:add-host', (_event, host: HostDraft, credentials?: Parameters<DesktopAPI['addHost']>[1]) => state.addHost(host, credentials));
   ipcMain.handle('cloudhelm:edit-host', (_event, hostId: string, host: HostDraft, newSecret?: string, credentials?: Parameters<DesktopAPI['editHost']>[3]) => state.editHost(hostId, host, newSecret, credentials));
+  ipcMain.handle('cloudhelm:host-credential-presence', (_event, hostId: string) => state.hostCredentialPresence(hostId));
   ipcMain.handle('cloudhelm:set-host-secret', (_event, hostId: string, secret: string) => {
     state.getHost(hostId);
     state.saveSecret(`host:${hostId}`, secret);
@@ -166,6 +168,7 @@ function registerIpc(): void {
     }
   });
   registerMcpSettingsIpc(store, () => { void pushSubagentResources(); });
+  registerAgentMcpSettingsIpc(store, () => { void pushSubagentResources(); });
   // v1.5 P10: settings-driven subagent model. Saving persists the selection
   // with its own credentialRevision snapshot, then pushes the resolved
   // override to live tasks (absent profile = inherit the conversation model).
@@ -372,7 +375,7 @@ void app.whenReady().then(async () => {
     if (event.type === 'skill-draft-proposed') {
       try {
         if (state.getTask(event.taskId).status === 'running') {
-          stageSkillDraft(store, event.taskId, event.draft, isBundledSkill);
+          stageSkillDraft(store, event.taskId, event.draft, isBundledSkill, Date.now(), event.origin);
           publish({ type: 'skill-library-changed' });
         }
       } catch { /* Malformed, late, or duplicate drafts do not enter the library or logs. */ }

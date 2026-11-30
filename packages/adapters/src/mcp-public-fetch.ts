@@ -1,68 +1,51 @@
-import { randomInt } from 'node:crypto';
-import { resolve4 } from 'node:dns/promises';
-import { request } from 'node:https';
-import { BlockList, isIPv4, isIP } from 'node:net';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
+import { parseMcpHttpUrl } from '@cloudhelm/core';
 import type { McpFetch } from '@earendil-works/pi-mcp';
 
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_HEADERS_BYTES = 16 * 1024;
-const blocked = new BlockList();
-// Conservative IPv4-only allow policy; exclude special-use networks as well as private ranges.
-for (const [address, prefix] of [
-  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
-  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16],
-  ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]
-] as const) blocked.addSubnet(address, prefix);
+const TIMEOUT_MS = 8_000;
+const RESERVED_HEADERS = ['host', 'connection', 'content-length', 'transfer-encoding', 'proxy-authorization'];
+const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,128}$/u;
 
-export function validatePublicMcpEndpoint(endpoint: string): URL {
-  const url = new URL(endpoint);
-  if (url.protocol !== 'https:' || url.port || url.username || url.password || url.search || url.hash
-    || !url.hostname.includes('.') || url.hostname.endsWith('.') || isIP(url.hostname))
-    throw new Error('连接器地址必须是 HTTPS 公网域名，且不得包含自定义端口、查询或凭据');
-  return url;
-}
-
-export function publicMcpAddresses(addresses: string[]): string[] {
-  if (!addresses.length || addresses.length > 32 || addresses.some((address) => !isIPv4(address) || blocked.check(address)))
-    throw new Error('拒绝访问非公网 MCP 连接器');
-  return addresses;
-}
-
-function resolveBeforeAbort(host: string, signal: AbortSignal): Promise<string[]> {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    void resolve4(host).then(resolve, () => reject(new Error('无法解析 MCP 连接器域名')))
-      .finally(() => signal.removeEventListener('abort', abort));
-  });
-}
-
-/** Creates one destination-bound transport. HTTPS keeps SNI and certificate verification on the
- * original DNS name but every socket uses an address from this one validated DNS answer. */
-export async function createPublicMcpFetch(endpoint: string, signal: AbortSignal): Promise<McpFetch> {
-  const url = validatePublicMcpEndpoint(endpoint);
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
-  const addresses = publicMcpAddresses(await resolveBeforeAbort(url.hostname, timeout));
-  const address = addresses[randomInt(addresses.length)]!;
+/** Creates one destination-bound transport. Endpoint policy comes from
+ * `parseMcpHttpUrl`: plain http only on loopback hosts, https anywhere else;
+ * ports stay allowed, credentials/queries/fragments never. Custom headers are
+ * merged once at construction; the request surface below stays fixed-URL,
+ * POST/DELETE only, identity encoding, no redirects, bounded sizes. */
+export async function createMcpFetch(endpoint: string, signal: AbortSignal,
+  headers?: Record<string, string>): Promise<McpFetch> {
+  const url = parseMcpHttpUrl(endpoint);
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]);
+  const fixedHref = url.href;
+  const extraHeaders: Array<[string, string]> = [];
+  for (const [name, value] of Object.entries(headers ?? {})) {
+    if (typeof value !== 'string' || !value.length || value.length > 4096
+      || /[\u0000-\u001f\u007f]/u.test(value) || RESERVED_HEADERS.includes(name.toLowerCase()) || !HEADER_NAME.test(name))
+      throw new Error('MCP 自定义请求头无效');
+    extraHeaders.push([name, value]);
+  }
+  const send = url.protocol === 'http:' ? httpRequest : httpsRequest;
+  const transportOptions = url.protocol === 'http:' ? {} : { rejectUnauthorized: true };
   return async (input, init) => {
     const method = init?.method;
-    if (String(input) !== url.href || (method !== 'POST' && method !== 'DELETE')) throw new Error('MCP 传输超出授权范围');
+    if (String(input) !== fixedHref || (method !== 'POST' && method !== 'DELETE')) throw new Error('MCP 传输超出授权范围');
     const outgoing = init?.body;
     if (outgoing != null && (typeof outgoing !== 'string' || Buffer.byteLength(outgoing) > MAX_BODY_BYTES)) throw new Error('MCP 请求体无效');
-    const headers = new Headers(init?.headers);
-    if (['host', 'connection', 'content-length', 'transfer-encoding', 'proxy-authorization'].some((name) => headers.has(name)))
-      throw new Error('MCP 请求包含不支持的头字段');
-    headers.set('accept-encoding', 'identity');
-    if (outgoing != null) headers.set('content-length', String(Buffer.byteLength(outgoing)));
+    const requestHeaderSet = new Headers(init?.headers);
+    if (RESERVED_HEADERS.some((name) => requestHeaderSet.has(name))) throw new Error('MCP 请求包含不支持的头字段');
+    for (const [name, value] of extraHeaders) requestHeaderSet.set(name, value);
+    requestHeaderSet.set('accept-encoding', 'identity');
+    if (outgoing != null) requestHeaderSet.set('content-length', String(Buffer.byteLength(outgoing)));
     const requestHeaders: Record<string, string> = Object.create(null);
-    headers.forEach((value, name) => { requestHeaders[name] = value; });
+    requestHeaderSet.forEach((value, name) => { requestHeaders[name] = value; });
     const currentSignal = init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
     currentSignal.throwIfAborted();
     return new Promise<Response>((resolve, reject) => {
-      const req = request(url, { method, headers: requestHeaders, signal: currentSignal, maxHeaderSize: MAX_HEADERS_BYTES,
-        agent: false, family: 4, rejectUnauthorized: true, servername: url.hostname, lookup: (_hostname, _options, cb) => cb(null, address, 4) }, (res) => {
+      const req = send(url, { method, headers: requestHeaders, signal: currentSignal, maxHeaderSize: MAX_HEADERS_BYTES,
+        agent: false, ...transportOptions }, (res) => {
         const status = res.statusCode ?? 0;
         const encoding = res.headers['content-encoding'];
         if (status < 200 || status > 599 || (status >= 300 && status < 400) || (encoding && encoding !== 'identity')) {
@@ -86,7 +69,7 @@ export async function createPublicMcpFetch(endpoint: string, signal: AbortSignal
           resolve(new Response(stream, { status, headers: responseHeaders }));
         } catch (error) { res.destroy(); reject(error); }
       });
-      req.once('error', () => reject(new Error('MCP HTTPS 连接失败')));
+      req.once('error', () => reject(new Error('MCP 连接失败')));
       req.end(outgoing ?? undefined);
     });
   };

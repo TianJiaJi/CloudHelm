@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -357,6 +357,29 @@ describe('local agent manager', () => {
     expect(outcome).toEqual({ status: 'done', receipt: RESEARCH_RECEIPT });
     expect(latestRecord(f.events, agentId)?.usage).toEqual({ builtinActions: 1, pushActions: 0, askActions: 0, singleReadLookup: true });
     expect(actionEvents(f.events, agentId)[0]).toMatchObject({ kind: 'command', tool: 'read' });
+  });
+
+  it('writes a parallel per-agent actions.jsonl replay journal for every mirrored action', async () => {
+    let request = 0;
+    const f = await managerSetup(async () => {
+      request += 1;
+      if (request === 1) return { calls: [{ id: 'b1', name: 'bash', arguments: { command: 'echo 回放' } }] };
+      return { calls: [{ id: 'h1', name: 'submit_handoff', arguments: structuredClone(RESEARCH_RECEIPT) }] };
+    });
+    const { agentId } = f.manager.spawn({ briefing: '执行命令并留痕。', kind: 'research' });
+    expect(await f.manager.wait(agentId, 20_000)).toEqual({ status: 'done', receipt: RESEARCH_RECEIPT });
+    const journal = join(f.storageDirectory, 'subagents', agentId, 'actions.jsonl');
+    await vi.waitFor(async () => {
+      const lines = (await readFile(journal, 'utf8')).trim().split('\n');
+      expect(lines.length).toBeGreaterThanOrEqual(2);
+    }, { timeout: 5000 });
+    const entries = (await readFile(journal, 'utf8')).trim().split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(entries.every((entry) => entry['action'] === 'subagent.action' && entry['taskId'] === 'task-1'
+      && entry['actor'] === 'ai')).toBe(true);
+    expect(entries.map((entry) => entry['seq'])).toEqual(entries.map((_, index) => index + 1));
+    expect(entries[0]).toMatchObject({ label: 'bash', params: { agentId, kind: 'command', tool: 'bash', phase: 'start', text: 'echo 回放' }, outcome: { status: 'start' } });
+    expect(entries[1]).toMatchObject({ label: 'bash', params: { agentId, kind: 'command', tool: 'bash', phase: 'end', text: 'echo 回放' }, outcome: { status: 'ok' } });
   });
 
   it('does not stamp singleReadLookup for shell-driven or ask-driven spawns', async () => {

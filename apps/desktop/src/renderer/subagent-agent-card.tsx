@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { AppSnapshot, SubagentActionEvent, SubagentAgentRecord, SubagentAgentStatus, SubagentArtifactPushResult, SubagentReceipt, TaskView } from '@cloudhelm/contracts';
+import type { SubagentActionEvent, SubagentAgentRecord, SubagentAgentStatus, SubagentArtifactPushResult, SubagentReceipt } from '@cloudhelm/contracts';
 import { capture, Icon, type IconName } from './ui-helpers.js';
 import panelStyles from './agent-panel.module.css';
 import styles from './subagent-agent-card.module.css';
@@ -38,17 +38,19 @@ function pushLabel(push: SubagentArtifactPushResult | undefined): string {
   return '推送失败';
 }
 
-/** Task-level projection: renders every ledger agent of this conversation,
- * oldest first, below the queued inputs. */
-export function SubagentAgentCards({ snapshot, conversation, report }: {
-  snapshot: AppSnapshot; conversation: TaskView; report(error: string): void;
+/** True while the ledger still counts the agent as live: live cards stay
+ * pinned at the conversation tail instead of a historical turn. */
+export const subagentRecordIsLive = (record: SubagentAgentRecord): boolean => LIVE_STATUSES.has(record.status);
+
+/** Tail projection below the transcript turns. Records are pre-filtered by
+ * the transcript (live agents plus settled records without a matching turn),
+ * oldest first. */
+export function SubagentAgentCards({ records, actions, report }: {
+  records: SubagentAgentRecord[]; actions: Record<string, SubagentActionEvent[]>; report(error: string): void;
 }): React.JSX.Element | null {
-  const agents = (snapshot.subagentAgents ?? [])
-    .filter((record) => record.taskId === conversation.id)
-    .sort((left, right) => left.createdAt - right.createdAt);
-  if (!agents.length) return null;
-  return <>{agents.map((record) => <SubagentAgentCard key={record.agentId} record={record}
-    actions={snapshot.subagentActions?.[record.agentId] ?? []} report={report} />)}</>;
+  if (!records.length) return null;
+  return <>{[...records].sort((left, right) => left.createdAt - right.createdAt).map((record) =>
+    <SubagentAgentCard key={record.agentId} record={record} actions={actions[record.agentId] ?? []} report={report} />)}</>;
 }
 
 export function SubagentAgentCard({ record, actions, report }: {

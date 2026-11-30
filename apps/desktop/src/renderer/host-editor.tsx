@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { validateHostConnectionSettings, type HostCredentialsPatch, type HostDraft, type HostView } from '@cloudhelm/contracts';
+import { useEffect, useMemo, useState } from 'react';
+import { validateHostConnectionSettings, type HostCredentialPresence, type HostCredentialsPatch, type HostDraft, type HostView } from '@cloudhelm/contracts';
 import { capture, Icon } from './ui-helpers.js';
 import { Button } from './ui/index.js';
 import { HostConnectionTestStatus, useHostConnectionTest } from './host-connection-test.js';
@@ -28,12 +28,21 @@ export function HostDialog({ hosts, editing, close, report }: {
     connection: editing.connection ? structuredClone(editing.connection) : undefined
   } : { label: '', address: '', port: 22, username: '', auth: 'password' });
   const [credentials, setCredentials] = useState<HostCredentialsPatch>({});
+  const [presence, setPresence] = useState<HostCredentialPresence | undefined>(undefined);
   const patch = useMemo(() => Object.fromEntries(Object.entries(credentials).filter(([, value]) => value !== undefined)) as HostCredentialsPatch, [credentials]);
   const [section, setSection] = useState<Section>('general');
   const [saving, setSaving] = useState(false), [selectingKey, setSelectingKey] = useState(false);
   const connectionTest = useHostConnectionTest(draft, editing?.id, report, patch.proxyPassword);
   const busy = saving || selectingKey || connectionTest.testing;
   const update = (change: Partial<HostDraft>) => setDraft((current) => ({ ...current, ...change }));
+  const editingId = editing?.id;
+  useEffect(() => {
+    if (editingId === undefined) { setPresence(undefined); return; }
+    let cancelled = false;
+    // Saved secrets never enter the renderer: only their existence does.
+    void capture(async () => { const value = await window.cloudhelm.hostCredentialPresence(editingId); if (!cancelled) setPresence(value); }, report);
+    return () => { cancelled = true; };
+  }, [editingId, report]);
   async function selectKey(): Promise<void> {
     if (busy) return;
     setSelectingKey(true);
@@ -68,7 +77,7 @@ export function HostDialog({ hosts, editing, close, report }: {
     }, report); } finally { setSaving(false); }
   }
   const props: HostEditorFields = { draft, update, credentials, credential: (key, value) => setCredentials((current) => ({ ...current, [key]: value })),
-    editing, hosts, selectingKey, selectKey: () => void selectKey() };
+    editing, hosts, presence, selectingKey, selectKey: () => void selectKey() };
   return <div className={ui.scrim}><form noValidate className={`${ui.dialog} ${styles.editor}`} role="dialog" aria-modal="true" aria-labelledby="host-title"
     onSubmit={(event) => { event.preventDefault(); void save(event.currentTarget); }}>
     <header className={styles.header}><div><h2 id="host-title">{editing ? '编辑 SSH 主机' : '添加 SSH 主机'}</h2><small>填写连接信息，保存后可随时打开终端。</small></div>

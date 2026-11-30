@@ -1,4 +1,4 @@
-import type { HostCredentialsPatch, HostDraft, HostView, SshConnectionSettings } from '@cloudhelm/contracts';
+import type { HostCredentialPresence, HostCredentialsPatch, HostDraft, HostView, SshConnectionSettings } from '@cloudhelm/contracts';
 import { SSH_ALGORITHM_CHOICES } from '@cloudhelm/contracts';
 import { NumberInput } from './number-input.js';
 import { Button } from './ui/index.js';
@@ -7,7 +7,7 @@ import styles from './host-editor.module.css';
 export interface HostEditorFields {
   draft: HostDraft; update(change: Partial<HostDraft>): void;
   credentials: HostCredentialsPatch; credential(key: keyof HostCredentialsPatch, value: string | null | undefined): void;
-  editing?: HostView; hosts: HostView[]; selectingKey: boolean; selectKey(): void;
+  editing?: HostView; hosts: HostView[]; presence?: HostCredentialPresence; selectingKey: boolean; selectKey(): void;
 }
 const connection = (props: HostEditorFields) => props.draft.connection ?? { version: 1 as const };
 const change = (props: HostEditorFields, patch: Partial<SshConnectionSettings>) => props.update({ connection: { ...connection(props), ...patch } });
@@ -16,12 +16,17 @@ export function SecretField({ props, field, label, required = false }: {
   props: HostEditorFields; field: keyof HostCredentialsPatch; label: string; required?: boolean;
 }): React.JSX.Element {
   const cleared = props.credentials[field] === null;
+  const saved = props.presence?.[field] ?? false;
+  const placeholder = !props.editing ? '可不保存，连接时按实际认证请求输入'
+    : cleared ? '已清除；保存后删除已存凭据'
+    : saved ? '已保存 ••••••••；接收方与用途未变时留空保留，输入可替换'
+    : '未保存；输入后加密保存，连接时也可按请求输入';
   return <div className={styles.secret}>
     <label>{label}<input type="password" autoComplete="new-password" data-sensitive-input="true" maxLength={field === 'x11Cookie' ? 32 : 4096}
       pattern={field === 'x11Cookie' ? '[a-fA-F0-9]{32}' : undefined} required={required && !cleared} disabled={cleared}
       value={props.credentials[field] ?? ''} onChange={(event) => props.credential(field, event.target.value || undefined)}
-      placeholder={props.editing ? '留空仅保留接收方和用途未变的现有凭据' : '可不保存，连接时按实际认证请求输入'} /></label>
-    {props.editing && <label className={styles.check}><input type="checkbox" checked={cleared}
+      placeholder={placeholder} /></label>
+    {props.editing && (saved || cleared) && <label className={styles.check}><input type="checkbox" checked={cleared}
       onChange={(event) => props.credential(field, event.target.checked ? null : undefined)} />清除已存{label}</label>}
   </div>;
 }
@@ -150,7 +155,8 @@ export function X11Fields(props: HostEditorFields): React.JSX.Element {
       <label>Cookie 模式<select value={x11.cookie} onChange={(event) => update({ cookie: event.target.value as typeof x11.cookie })}>
         <option value="auto">读取本机 Xauthority</option><option value="manual">手动 Cookie（加密保存）</option><option value="none">本机 X Server 无认证（明确选择）</option>
       </select></label>
-      {x11.cookie === 'manual' && <SecretField props={props} field="x11Cookie" label="X11 Cookie" required={!props.editing || props.editing.connection?.x11?.cookie !== 'manual'} />}
+      {x11.cookie === 'manual' && <SecretField props={props} field="x11Cookie" label="X11 Cookie"
+        required={!props.editing || props.editing.connection?.x11?.cookie !== 'manual' || (props.presence !== undefined && !props.presence.x11Cookie)} />}
     </fieldset>
     <small>Windows 仅连接 127.0.0.1 的 6000＋显示号端口；其他平台使用本机 X11 Unix Socket。认证失败不会退回无认证模式。</small>
     <p className={styles.warning}>远端 X 客户端可能访问本机 X 桌面。仅对可信主机启用；本机 Cookie 不会发送给远端 SSH 服务器。</p>

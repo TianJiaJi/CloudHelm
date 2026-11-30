@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SqliteStore } from '@cloudhelm/adapters';
 import { decideSkillDraft, deletePersonalSkill, listSkillDrafts, stageSkillDraft, writePersonalSkill } from '../../../apps/desktop/src/main/skill-drafts.js';
-import { isBundledSkill, listSkills, resolveSelectedSkills, setSkillEnabled } from '../../../apps/desktop/src/main/skill-settings.js';
+import { isBundledSkill, listSkills, readSkill, resolveSelectedSkills, setSkillEnabled } from '../../../apps/desktop/src/main/skill-settings.js';
 
 let store: SqliteStore;
 const task = 'task-1';
@@ -22,7 +22,8 @@ describe('AI skills publication', () => {
     expect(() => deletePersonalSkill(store, original)).toThrow('已变化');
     const next = listSkills(store).find(({ id }) => id === draft.id)!;
     expect(next.version).toBe(original.version + 1);
-    expect(resolveSelectedSkills(store, [next])?.context).toContain('Updated checklist');
+    expect(resolveSelectedSkills(store, [next])?.context).toContain('checklist');
+    expect(resolveSelectedSkills(store, [next])?.context).toContain('read_skill');
     deletePersonalSkill(store, next);
     expect(listSkills(store).some(({ id }) => id === draft.id)).toBe(false);
   });
@@ -38,10 +39,27 @@ describe('AI skills publication', () => {
     decideSkillDraft(store, { ...record, approve: true }, exists);
     expect(() => decideSkillDraft(store, { ...record, approve: true }, exists)).toThrow('已处理');
     expect(listSkills(store)).toContainEqual({ ...selection, description: draft.description, source: 'agent', enabled: true });
-    expect(resolveSelectedSkills(store, [selection])?.context).toContain('Verify evidence');
+    expect(resolveSelectedSkills(store, [selection])?.context).toContain('checklist');
+    expect(resolveSelectedSkills(store, [selection])?.context).not.toContain('Verify evidence');
     expect(() => stageSkillDraft(store, task, draft, isBundledSkill)).toThrow('已使用');
     setSkillEnabled(store, selection, false);
     expect(() => resolveSelectedSkills(store, [selection])).toThrow('已停用');
+  });
+
+  it('carries attachments and provenance from staging through review to publication', () => {
+    const files = [{ path: 'scripts/run.py', content: 'print("ok")' }];
+    stageSkillDraft(store, task, { ...draft, id: 'with-files', files }, isBundledSkill, 1, 'subagent:agent-7');
+    const [record] = listSkillDrafts(store, exists, 2);
+    expect(record).toMatchObject({ id: 'with-files', origin: 'subagent:agent-7' });
+    expect(record!.files).toEqual(files);
+    decideSkillDraft(store, { ...record, approve: true }, exists, 2);
+    const document = readSkill(store, { id: 'with-files', version: 1, digest: record!.digest });
+    expect(document.files).toEqual(files);
+  });
+
+  it('rejects unknown provenance labels at staging time', () => {
+    expect(() => stageSkillDraft(store, task, draft, isBundledSkill, 1, 'bad origin!')).toThrow('无效的技能草案来源');
+    expect(listSkillDrafts(store, exists, 2)).toEqual([]);
   });
 
   it('rejects secrets, path names, built-in collisions, expired approvals and removed tasks', () => {

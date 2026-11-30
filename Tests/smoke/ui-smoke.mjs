@@ -325,7 +325,9 @@ async function exerciseHostControls() {
     window.fixture.inject({ type: 'snapshot', value: singleHost });
     window.fixture.originalPickKey = window.cloudhelm.selectPrivateKey;
     window.fixture.originalEditHost = window.cloudhelm.editHost;
+    window.fixture.originalHostCredentialPresence = window.cloudhelm.hostCredentialPresence;
     window.cloudhelm.editHost = async (id, draft, secret, credentials) => { window.fixture.savedHost = { id, draft, secret, credentials }; };
+    window.cloudhelm.hostCredentialPresence = async () => ({ password: true, passphrase: false, proxyPassword: false, x11Cookie: false });
   });
   const trigger = page.getByRole('button', { name: '生产服务器 更多操作' });
   await trigger.click();
@@ -389,6 +391,7 @@ async function exerciseHostControls() {
   await page.evaluate(() => {
     window.cloudhelm.selectPrivateKey = window.fixture.originalPickKey;
     window.cloudhelm.editHost = window.fixture.originalEditHost;
+    window.cloudhelm.hostCredentialPresence = window.fixture.originalHostCredentialPresence;
     window.fixture.inject({ type: 'snapshot', value: window.fixture.originalHostSnapshot });
   });
   await page.setViewportSize({ width: 1440, height: 900 });

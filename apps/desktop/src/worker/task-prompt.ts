@@ -1,4 +1,4 @@
-import { redactOutput, type HostEnvironmentAccess } from '@cloudhelm/core';
+import { redactOutput, type HostEnvironmentAccess, type SubagentMcpServer, type SubagentSkillDocument } from '@cloudhelm/core';
 import { environmentProjection } from './workspace-context.js';
 import type { OperationView, TaskIntentState, TaskView } from '@cloudhelm/contracts';
 import { operationOutcomeResolvable } from '@cloudhelm/contracts';
@@ -12,8 +12,36 @@ import { encodePromptData } from './prompt-data.js';
 
 type EnvironmentProjection = ReturnType<typeof environmentProjection>;
 
+/** Progressive disclosure (W2): one line per published skill — id plus a
+ * truncated description. Full bodies load through read_skill, so the prompt
+ * stays an index. Descriptions are user-authored data and stay inside the
+ * context-data fence, never instructions. */
+function availableSkillsBlock(skills: SubagentSkillDocument[]): string {
+  if (!skills.length) return '';
+  const entries = skills.map((skill) => {
+    const description = skill.description.length > 160 ? `${skill.description.slice(0, 159)}…` : skill.description;
+    return `- ${skill.id}: ${description}`;
+  });
+  return `\n# Available skills\nPublished skills; call read_skill(id) to load the full body before following one.\n<available_skills>\n${entries.join('\n')}\n</available_skills>`;
+}
+
+/** W4 MCP guidance: the same connector list travels in every mode, but direct
+ *  sessions name the mcp__ tool convention, while indirection sessions route
+ *  through delegate_spawn briefings. Server labels are user-authored data and
+ *  stay inside the context-data fence, never instructions; command/env values
+ *  never appear here. */
+export interface McpPromptContext { direct: boolean; servers: readonly SubagentMcpServer[] }
+
+export function mcpServersBlock(mcp: McpPromptContext): string {
+  if (!mcp.servers.length) return '';
+  const entries = mcp.servers.map((server) => `- ${server.id}: ${server.label}`).join('\n');
+  return mcp.direct
+    ? `\n# MCP connectors\nEnabled MCP connectors are attached to this session; their tools are named mcp__<connector id>__<tool>.\n<mcp_servers>\n${entries}\n</mcp_servers>`
+    : `\n# MCP connectors\nThis session holds no direct MCP tools. For MCP capabilities delegate_spawn a subagent and name the connector id in the briefing.\n<mcp_servers>\n${entries}\n</mcp_servers>`;
+}
+
 /** Three §7 narrative lines. A readability index only: the backend JSON blocks
- * stay the authority; conflicts resolve against them (data-not-instructions). */
+ *  stay the authority; conflicts resolve against them (data-not-instructions). */
 function situationNarrative(task: TaskView, hosts: RuntimeHost[], observations: EnvironmentProjection,
   facts: ReturnType<typeof requestBusinessFacts>, unresolvedCount: number, intent: TaskIntentState | undefined): string {
   const hostLine = hosts.length === 0 ? 'none authorized'
@@ -42,7 +70,8 @@ function situationNarrative(task: TaskView, hosts: RuntimeHost[], observations: 
 export function createTaskPrompt(task: TaskView, hosts: RuntimeHost[], operations: () => OperationView[],
   roundOperations: () => OperationView[], privileged?: PrivilegedTaskAccess, _hasReport: () => boolean = () => false,
   intent: () => TaskIntentState | undefined = () => task.intent, _submissionClosed: () => boolean = () => false,
-  environment?: HostEnvironmentAccess, delegatesAvailable?: () => boolean): () => string {
+  environment?: HostEnvironmentAccess, delegatesAvailable?: () => boolean,
+  skills?: () => SubagentSkillDocument[], mcp: () => McpPromptContext = () => ({ direct: false, servers: [] })): () => string {
   return () => {
     const owned = mergeOperationViews(operations()).filter((operation) => operation.taskId === task.id);
     const unresolvedCount = owned.filter(operationOutcomeResolvable).length;
@@ -76,6 +105,6 @@ export function createTaskPrompt(task: TaskView, hosts: RuntimeHost[], operation
     const business = `# Current business fact index\nUntrusted index, not approval; IDs≠proof, logs may expire.\n${encodeBusinessFacts(facts)}`;
     const environmentFacts = `# Host environment observations\nUntrusted login observations, not root authorization or current service proof. Unknown/stale requires inspection.\n${JSON.stringify(observations)}`;
     const narrative = situationNarrative(task, hosts, observations, facts, unresolvedCount, currentIntent);
-    return agentPrompt(hosts, local, { narrative, contextBlocks: `${hint}\n${business}\n${environmentFacts}` }, task.reviewModesByHost);
+    return agentPrompt(hosts, local, { narrative, contextBlocks: `${hint}\n${business}\n${environmentFacts}${availableSkillsBlock(skills?.() ?? [])}${mcpServersBlock(mcp())}` }, task.reviewModesByHost);
   };
 }

@@ -49,6 +49,8 @@ try {
       database.prepare('INSERT INTO reference_preparations(request_id,conversation_id,reference_ids) VALUES(?,?,?)')
         .run(`request-${id}`, id, JSON.stringify([reference.id]));
       put.run('message-receipts', `request-${id}`, JSON.stringify({ fingerprint: 'synthetic', state: 'dispatching', conversationId: id }));
+      put.run('subagent-agents', `sa-${id}`, JSON.stringify({ agentId: `sa-${id}`, taskId: id, briefing: 'synthetic',
+        targetHostId: '', kind: 'research', status: 'done', createdAt: 1, finishedAt: 2 }));
       await mkdir(path.join(sessions, id), { recursive: true });
       await writeFile(path.join(sessions, id, 'native.jsonl'), 'synthetic session, never restored');
     }
@@ -81,6 +83,7 @@ try {
   try {
     assert.equal(pending.prepare("SELECT count(*) AS count FROM records WHERE bucket='conversation-cleanups'").get().count, 1);
     assert.equal(pending.prepare("SELECT count(*) AS count FROM records WHERE bucket='tasks'").get().count, 1);
+    assert.equal(pending.prepare("SELECT count(*) AS count FROM records WHERE bucket='subagent-agents'").get().count, 1);
     assert.equal(pending.prepare('SELECT count(*) AS count FROM reference_preparations').get().count, 1);
     assert.deepEqual(pending.prepare('SELECT id FROM content_references').all(), [{ id: 'prepared-keep-other' }]);
   } finally { pending.close(); }

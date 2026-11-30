@@ -73,6 +73,9 @@ export class WorkerServer {
   /** Enabled MCP servers + published skills for subagent sessions (v1.5 P8);
    *  mutated by the update-subagent-resources runtime call, read at spawn. */
   private subagentResources: SubagentResourceSnapshot = { mcpServers: [], skills: [] };
+  /** W4: main-agent direct MCP switch from the settings push; read once at
+   *  session creation so toggling only affects newly created conversations. */
+  private mainAgentMcp = false;
   private readonly approvals = new ApprovalCoordinator<ApprovalView>({
     opened: (value) => this.post({ event: { type: 'approval-open', value } }),
     reminder: (id) => this.post({ event: { type: 'approval-reminder', id } }),
@@ -242,6 +245,7 @@ export class WorkerServer {
       case 'update-subagent-resources': {
         const reviewed = validateSubagentResources(call.snapshot);
         this.subagentResources = reviewed;
+        this.mainAgentMcp = call.mainAgentMcp === true;
         return;
       }
       case 'update-conversation-review-mode': {
@@ -341,7 +345,7 @@ export class WorkerServer {
             } catch { return { failed: true as const }; }
           }, (hostId, command) => this.ssh.execFixed(hostId, command),
           createRemoteFileIo({ taskId: call.task.id, hosts: call.hosts, ssh: this.ssh, privileged: this.privileged }),
-          this.subagentPushUpload(), () => this.subagentResources, call.subagentProfile);
+          this.subagentPushUpload(), () => ({ resources: this.subagentResources, mainAgentMcp: this.mainAgentMcp }), call.subagentProfile);
         this.tasks.set(call.task.id, runner);
         const start = runner.start(call.restored, call.thinkingLevel, call.document, call.initialMessage, call.intent);
         if (call.restored) {

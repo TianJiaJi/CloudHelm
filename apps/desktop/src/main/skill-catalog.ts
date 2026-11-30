@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { createHash } from 'node:crypto';
+import { SKILL_BODY_MAX_BYTES, SKILL_DESCRIPTION_MAX } from '@cloudhelm/core';
 import type { SkillSelection } from '@cloudhelm/contracts';
 import changeSafety from '../../resources/skills/change-safety/SKILL.md?raw';
 import incidentDiscipline from '../../resources/skills/incident-discipline/SKILL.md?raw';
@@ -7,8 +8,6 @@ import delegationPlaybook from '../../resources/skills/delegation-playbook/SKILL
 import toolCombination from '../../resources/skills/tool-combination/SKILL.md?raw';
 
 const MAX_SKILLS = 16;
-const MAX_DESCRIPTION_LENGTH = 240;
-const MAX_BODY_BYTES = 8 * 1024;
 const ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
 
 interface SkillMetadata extends Readonly<SkillSelection> {
@@ -32,8 +31,8 @@ function parseBundledSkill({ id, version, text }: BundledSource): SkillDocument 
   const body = match?.[3]?.trim();
   if (!ID_PATTERN.test(id) || id.length > 48 || match?.[1] !== id
     || !Number.isSafeInteger(version) || version < 1
-    || !description || description.length > MAX_DESCRIPTION_LENGTH
-    || !body || Buffer.byteLength(body, 'utf8') > MAX_BODY_BYTES
+    || !description || description.length > SKILL_DESCRIPTION_MAX
+    || !body || Buffer.byteLength(body, 'utf8') > SKILL_BODY_MAX_BYTES
     || /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(normalized)) {
     throw new Error('Invalid bundled skill');
   }

@@ -73,3 +73,19 @@ it('never exposes a root session entry point even with privileged access present
   const prompt = createTaskPrompt(task, [host], () => [], () => [], privileged);
   expect(facts(prompt()).tools).not.toHaveProperty('request_root_session');
 });
+it('lists published skills as an index whose bodies load through read_skill', () => {
+  const skills = [{ id: 'deploy-check', description: 'D'.repeat(200), body: 'full body never enters the prompt' },
+    { id: 'incident-discipline', description: '事件纪律', body: 'x' }];
+  const prompt = createTaskPrompt(task, [host], () => [], () => [], undefined, () => false, undefined,
+    undefined, undefined, undefined, () => skills);
+  expect(prompt()).toContain('<available_skills>');
+  expect(prompt()).toContain(`- deploy-check: ${'D'.repeat(159)}…`);
+  expect(prompt()).toContain('- incident-discipline: 事件纪律');
+  expect(prompt()).toContain('read_skill(id)');
+  expect(prompt()).not.toContain('full body never enters the prompt');
+});
+it('omits the skills index when nothing is published', () => {
+  const prompt = createTaskPrompt(task, [host], () => [], () => [])();
+  expect(prompt).not.toContain('# Available skills');
+  expect(prompt).not.toContain('Published skills; call read_skill(id)');
+});

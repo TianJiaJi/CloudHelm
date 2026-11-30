@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { HostDraft, HostView } from '@cloudhelm/contracts';
 import { SqliteStore } from '../../../packages/adapters/src/sqlite-store.js';
-import { createHostSettings, editHostSettings, readHostCredentials } from '../../../apps/desktop/src/main/host-settings.js';
+import { createHostSettings, editHostSettings, hostCredentialPresence, readHostCredentials } from '../../../apps/desktop/src/main/host-settings.js';
 
 const stores: SqliteStore[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const store of stores.splice(0)) store.close(); });
@@ -66,6 +66,22 @@ it('reads legacy key credentials only as key passphrases, never SSH passwords', 
   const context = setup(), host = createHostSettings(context, { ...draft, auth: 'private-key', privateKeyPath: '/synthetic/key' });
   context.store.put('secrets', `host:${host.id}`, context.encrypt('legacy-key-phrase'));
   expect(readHostCredentials(host, context.secret)).toEqual({ passphrase: 'legacy-key-phrase' });
+});
+it('exposes only credential presence booleans, never values', () => {
+  const context = setup(), host = createHostSettings(context, draft, { password: 'synthetic-login', proxyPassword: 'synthetic-proxy' });
+  const presence = hostCredentialPresence(host, context.secret);
+  expect(presence).toEqual({ password: true, passphrase: false, proxyPassword: true, x11Cookie: false });
+  expect(JSON.stringify(presence)).not.toMatch(/synthetic/u);
+  expect(JSON.stringify(hostCredentialPresence(createHostSettings(context, draft), context.secret)))
+    .toEqual('{"password":false,"passphrase":false,"proxyPassword":false,"x11Cookie":false}');
+});
+it('presence follows legacy purpose-bound secrets by auth kind', () => {
+  const context = setup(), host = createHostSettings(context, draft);
+  context.store.put('secrets', `host:${host.id}`, context.encrypt('legacy-password'));
+  expect(hostCredentialPresence(host, context.secret).password).toBe(true);
+  expect(hostCredentialPresence({ ...host, auth: 'private-key' }, context.secret))
+    .toEqual({ password: false, passphrase: true, proxyPassword: false, x11Cookie: false });
+  expect(hostCredentialPresence({ ...host, auth: 'agent' as const }, context.secret).password).toBe(false);
 });
 it.each(['encrypt', 'write'] as const)('does not publish a partially-created host when %s fails', (failure) => {
   const context = setup();

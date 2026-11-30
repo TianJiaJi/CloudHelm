@@ -33,7 +33,7 @@ describe('built-in knowledge catalog', () => {
     expect(() => createSkillCatalog([source, source])).toThrow('Duplicate bundled skill');
     expect(() => createSkillCatalog([{ ...source, id: '../sample' }])).toThrow('Invalid bundled skill');
     expect(() => createSkillCatalog([{ ...source, id: 'other' }])).toThrow('Invalid bundled skill');
-    expect(() => createSkillCatalog([{ ...source, text: source.text + '知'.repeat(3000) }])).toThrow('Invalid bundled skill');
+    expect(() => createSkillCatalog([{ ...source, text: source.text + '知'.repeat(11000) }])).toThrow('Invalid bundled skill');
     expect(() => createSkillCatalog([{ ...source, text: source.text + '\0' }])).toThrow('Invalid bundled skill');
   });
 });

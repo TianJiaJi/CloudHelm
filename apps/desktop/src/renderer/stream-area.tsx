@@ -8,7 +8,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { AppSnapshot, HostView, LocalScope, ModelChoice, SkillView, TaskView } from '@cloudhelm/contracts';
 import { useUi } from './store.js';
 import { ConversationTranscript } from './conversation-transcript.js';
-import { SubagentAgentCards } from './subagent-agent-card.js';
 import { ConversationActionsDock } from './conversation-actions-dock.js';
 import { RequestBudgetCard } from './request-budget-card.js';
 import { capture, Icon } from './ui-helpers.js';
@@ -112,7 +111,6 @@ export function StreamArea({ snapshot, host, conversation, report, openInput, hi
       </div>}
       {conversation && <ConversationTranscript snapshot={snapshot} conversation={conversation} report={report} activity={activity} />}
       {conversation && <ConversationQueue key={`queue:${conversation.id}`} inputs={queued} report={report} />}
-      {conversation && <SubagentAgentCards snapshot={snapshot} conversation={conversation} report={report} />}
       {agentActivity?.runtimeLost && <p className={panelStyles.actionWarning} role="alert">模型运行通道已中断；未完成的操作结果仍以远端核验为准。</p>}
       {conversation && (terminal || agentActivity || conversation.budget || execution?.model === 'running') && <div className={panelStyles.threadUtilities} key={`utilities:${conversation.id}`}>
         {terminal && <button type="button" onClick={() => useUi.getState().openTerminal(terminal.id)}><Icon name="terminal" size={13} />打开 AI 专用终端</button>}

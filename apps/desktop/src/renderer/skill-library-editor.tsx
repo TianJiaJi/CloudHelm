@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { SkillDraftInput, SkillView } from '@cloudhelm/contracts';
 import { Button } from './ui/index.js';
+import { SkillFilesEditor } from './skill-files-editor.js';
 import styles from './model-settings.module.css';
 
 export type SkillEditState = { initial: SkillDraftInput; ref?: SkillView };
@@ -26,9 +27,13 @@ export function SkillLibraryEditor({ entry, close, changed }: { entry: SkillEdit
   return <form className={styles.fields} aria-label="技能编辑器" onSubmit={(event) => { event.preventDefault(); void save(false); }}>
     <h3>{readOnly ? '内置技能 · 只读' : entry.ref ? '编辑技能' : '新建或导入技能'}</h3>
     <label>技能名称<input value={draft.id} readOnly={!!entry.ref} required maxLength={48} onChange={(event) => setDraft({ ...draft, id: event.target.value })} /></label>
-    <label>描述<input value={draft.description} readOnly={readOnly} required maxLength={240} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
-    <label>Markdown 正文<textarea value={draft.body} readOnly={readOnly} required rows={10} maxLength={8192}
+    <label>描述<input value={draft.description} readOnly={readOnly} required maxLength={500} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
+    <label>Markdown 正文<textarea value={draft.body} readOnly={readOnly} required rows={10} maxLength={32768}
       spellCheck={false} style={{ display: 'block', width: '100%', fontFamily: 'monospace' }} onChange={(event) => setDraft({ ...draft, body: event.target.value })} /></label>
+    <SkillFilesEditor files={draft.files ?? []} readOnly={readOnly} onChange={(files) => {
+      const { id, description, body } = draft;
+      setDraft(files.length ? { id, description, body, files } : { id, description, body });
+    }} />
     {error && <p role="alert">{error}</p>}
     <div className={styles.urlRow}>
       {!readOnly && <Button type="submit" variant="primary" disabled={busy}>保存技能</Button>}

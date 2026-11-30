@@ -461,7 +461,7 @@ export function ModelSettingsDialog({ current, initialSection, close, report, re
               : section === 'appearance' ? '外观偏好保存在本机，更改立即生效。'
                 : section === 'debug' ? '诊断开关立即生效，退出应用后重置。'
                   : section === 'skills' ? '技能不能改变审核、凭据或主机授权。'
-                    : section === 'mcp' ? '只有点击发现工具才会连接；对话调用尚未开放。' : '当前版本不提供订阅登录。'}</p>
+                    : section === 'mcp' ? '只有点击发现工具才会连接服务器或启动命令。' : '当前版本不提供订阅登录。'}</p>
       <Button disabled={busy !== null} onClick={() => requestNavigation({ close: true })}>返回</Button>
       {section === 'api' && <Button variant="primary" disabled={busy !== null || !validApi}
         onClick={() => void saveApi()}>{busy === 'save' ? '保存中…' : '保存为默认'}</Button>}

@@ -11,13 +11,14 @@ beforeEach(() => { store = new SqliteStore(':memory:'); });
 afterEach(() => store.close());
 
 describe('subagent resource snapshot', () => {
-  it('includes only enabled MCP connectors, reduced to id, label and endpoint', async () => {
+  it('includes only enabled MCP connectors, reduced to id, label and the kind-bound target', async () => {
     const authority = new McpSettingsAuthority(store, async () => []);
-    const [docs] = await authority.update({ kind: 'add', draft: { label: 'Docs', endpoint: 'https://docs.example.com/mcp' } });
-    await authority.update({ kind: 'add', draft: { label: 'Hidden', endpoint: 'https://hidden.example.com/mcp' } });
+    const [docs] = await authority.update({ kind: 'add', draft: { label: 'Docs', kind: 'http', url: 'https://docs.example.com/mcp' } });
+    await authority.update({ kind: 'add', draft: { label: 'Hidden', kind: 'http', url: 'https://hidden.example.com/mcp' } });
+    await authority.update({ kind: 'add', draft: { label: 'Runner', kind: 'stdio', command: 'npx', args: ['-y', 'docs-mcp'] } });
     await authority.update({ kind: 'enabled', id: docs!.id, enabled: true });
     const snapshot = subagentResourceSnapshot(store);
-    expect(snapshot.mcpServers).toEqual([{ id: docs!.id, label: 'Docs', endpoint: 'https://docs.example.com/mcp' }]);
+    expect(snapshot.mcpServers).toEqual([{ id: docs!.id, label: 'Docs', kind: 'http', url: 'https://docs.example.com/mcp' }]);
   });
 
   it('carries the enabled bundled catalog plus published personal skills', () => {
@@ -30,6 +31,13 @@ describe('subagent resource snapshot', () => {
     for (const skill of snapshot.skills) {
       expect(Object.keys(skill).sort()).toEqual(['body', 'description', 'id']); // closed-world skill documents
     }
+  });
+
+  it('carries published skill attachments in the snapshot for workspace materialization', () => {
+    writePersonalSkill(store, { id: 'with-files', description: '带附属文件的技能', body: '正文。',
+      files: [{ path: 'scripts/run.py', content: 'print("ok")\n' }] }, () => false);
+    const skill = subagentResourceSnapshot(store).skills.find((item) => item.id === 'with-files')!;
+    expect(skill.files).toEqual([{ path: 'scripts/run.py', content: 'print("ok")\n' }]);
   });
 
   it('excludes disabled skills', () => {

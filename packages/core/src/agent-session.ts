@@ -1,6 +1,7 @@
 import type { ClarificationPort } from './clarification.js';
 import type { ModelRequestAttempt } from './request-budget.js';
 import type { ContextBudget } from './context-budget.js';
+import type { SubagentMcpServer } from './subagent-resources.js';
 
 export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface ThinkingView { levels: ThinkingLevel[]; selected: ThinkingLevel; effective: ThinkingLevel; pending: boolean }
@@ -80,6 +81,9 @@ export interface SessionOptions {
   /** Validates bounded query-cache references only; never grants tool execution. */
   queryReferenceAllowed?(id: string): boolean;
   thinkingLevel?: ThinkingLevel; profile: SessionProfile; systemPrompt: string; tools: BusinessTool[];
+  /** W4: MCP servers attached directly to this session; connection failures
+   * stay inside the extension and are non-fatal. Only new sessions pick these up. */
+  mcpServers?: readonly SubagentMcpServer[];
   /** Exact immutable prefix already present in every systemPrompt projection.
    * The adapter inserts its fixed guidance here, before the dynamic remainder.
    * A mismatch fails closed; this boundary is backend-owned, never parsed from chat. */

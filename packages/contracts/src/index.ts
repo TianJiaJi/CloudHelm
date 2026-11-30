@@ -11,7 +11,7 @@ export * from './request-budget-runtime.js';
 export * from './host-settings.js';
 export * from './manual-sftp.js';
 export * from './debug-diagnostics.js';
-import { SshConnectionSettingsSchema, type HostCredentialsPatch } from './host-settings.js';
+import { SshConnectionSettingsSchema, type HostCredentialPresence, type HostCredentialsPatch } from './host-settings.js';
 
 export const HostDraftSchema = Type.Object({
   label: Type.String({ minLength: 1, maxLength: 80 }),
@@ -459,7 +459,7 @@ export type {
   SubagentResearchReceipt, SubagentSpawnUsage, DelegateStatusResult, DelegateWaitResult
 } from './subagent-agent.js';
 export type {
-  SubagentMcpServer, SubagentSkillDocument, SubagentResourceSnapshot
+  SubagentMcpHttpServer, SubagentMcpServer, SubagentMcpStdioServer, SubagentSkillDocument, SubagentResourceSnapshot
 } from './subagent-resources.js';
 
 export interface AppSnapshot {
@@ -519,7 +519,7 @@ export interface HostCapabilityProfile {
 }
 
 export type AppEvent =
-  | { type: 'skill-draft-proposed'; taskId: string; draft: import('./skills.js').SkillDraftInput }
+  | { type: 'skill-draft-proposed'; taskId: string; draft: import('./skills.js').SkillDraftInput; origin?: string }
   | { type: 'skill-library-changed' }
   | { type: 'subagent-agent'; taskId: string; value: import('./subagent-agent.js').SubagentAgentRecord }
   | { type: 'subagent-action'; taskId: string; value: import('./subagent-agent.js').SubagentActionEvent }
@@ -563,8 +563,10 @@ export interface StoredLayoutSettings { mode: 'ssh' | 'agent' }
 export type DebugReplayAction = 'status' | 'enable' | 'disable' | 'read' | 'clear';
 export interface DebugReplayView { enabled: boolean; file: string; error?: string; text?: string }
 
-export type { SkillDraftDecision, SkillDraftInput, SkillDraftView, SkillDocumentView, SkillSelection, SkillView, SkillWrite } from './skills.js';
-export type { McpConnectorDraft, McpConnectorView, McpSettingsAction, McpToolView } from './mcp.js';
+export type { SkillDraftDecision, SkillDraftInput, SkillDraftView, SkillDocumentView, SkillFile, SkillImportCandidateView,
+  SkillImportDraftView, SkillImportScanView, SkillSelection, SkillView, SkillWrite } from './skills.js';
+export type { McpConnectorDraft, McpConnectorView, McpHttpConnectorDraft, McpHttpConnectorView, McpSettingsAction,
+  McpStdioConnectorDraft, McpStdioConnectorView, McpToolView } from './mcp.js';
 
 export type { ManualFileOpenResult, ManualFilePath, ManualFileRequest, ManualFileSave, ManualFileUnavailableReason, ManualFileView } from './manual-file.js';
 
@@ -579,7 +581,11 @@ export interface DesktopAPI {
   previewMcpConfig(text: string): Promise<import('./mcp.js').McpConnectorDraft[]>;
   listMcpConnectors(): Promise<import('./mcp.js').McpConnectorView[]>;
   updateMcpSettings(action: import('./mcp.js').McpSettingsAction): Promise<import('./mcp.js').McpConnectorView[]>;
-  pickSkillImport(kind: 'file' | 'directory'): Promise<import('./skills.js').SkillDraftInput | null>;
+  agentMcpSettings(): Promise<boolean>;
+  saveAgentMcpSettings(enabled: boolean): Promise<void>;
+  pickSkillImport(kind: 'file' | 'directory'): Promise<import('./skills.js').SkillImportScanView | import('./skills.js').SkillDraftInput | null>;
+  readSkillCandidates(scanId: string, names: string[]): Promise<import('./skills.js').SkillImportDraftView[]>;
+  cancelSkillImport(scanId: string): Promise<void>;
   readSkill(input: import('./skills.js').SkillSelection): Promise<import('./skills.js').SkillDocumentView>;
   writeSkill(input: import('./skills.js').SkillWrite): Promise<void>;
   listSkillDrafts(): Promise<import('./skills.js').SkillDraftView[]>;
@@ -604,6 +610,9 @@ export interface DesktopAPI {
   unreviewedSafety: boolean;
   addHost(host: HostDraft, credentials?: HostCredentialsPatch): Promise<HostView>;
   editHost(hostId: string, host: HostDraft, newSecret?: string, credentials?: HostCredentialsPatch): Promise<HostView>;
+  /** Decrypts in the main process only; the renderer learns whether each
+   * secret exists, never its value. */
+  hostCredentialPresence(hostId: string): Promise<HostCredentialPresence>;
   testHostConnection(input: HostConnectionTestInput): Promise<HostConnectionTestResult>;
   setHostSecret(hostId: string, secret: string): Promise<void>;
   updateHostReviewMode(hostId: string, mode: ReviewMode): Promise<void>;

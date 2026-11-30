@@ -37,6 +37,7 @@ let publishedFixtureSkill = false;
 let draftDecided = false;
 const skillDraft = { id: 'checklist', description: '发布前检查', body: '先核对变更证据。', taskId: 'demo-task', digest: 'c'.repeat(64), expiresAt: Date.now() + 86400000 };
 let mcpConnectors: Awaited<ReturnType<DesktopAPI['listMcpConnectors']>> = [];
+let agentMcp = false;
 const referenceBodies = new Map<string, ReferenceBody>();
 const api: DesktopAPI = {
   unreviewedSafety: false,
@@ -47,6 +48,8 @@ const api: DesktopAPI = {
   closeManualFile: async () => {},
   changeManualFile: async (input) => { calls.push({ kind: 'change-manual-file', input }); return true; },
   pickSkillImport: async () => ({ id: 'imported-guide', description: '导入测试', body: '# Guide' }),
+  readSkillCandidates: async () => [],
+  cancelSkillImport: async () => {},
   readSkill: async (input) => ({ ...input, description: '技能说明', enabled: true, body: '技能正文' }),
   writeSkill: async (input) => { calls.push({ kind: 'write-skill', input }); },
   stopSubagent: async (taskId, id) => { calls.push({ kind: 'stop-subagent', taskId, id }); },
@@ -60,7 +63,9 @@ const api: DesktopAPI = {
     emit({ type: 'skill-library-changed' });
   },
   setSkillEnabled: async (_selection, enabled) => { skillEnabled = enabled; },
-  previewMcpConfig: async (text) => [{ label: '资料库', endpoint: new URL(text).href }],
+  previewMcpConfig: async (text) => [{ label: '资料库', kind: 'http', url: new URL(text).href }],
+  agentMcpSettings: async () => agentMcp,
+  saveAgentMcpSettings: async (enabled) => { calls.push({ kind: 'agent-mcp', enabled }); agentMcp = enabled; },
   listMcpConnectors: async () => structuredClone(mcpConnectors),
   updateMcpSettings: async (action) => {
     calls.push({ kind: 'mcp-settings', action });
@@ -68,7 +73,8 @@ const api: DesktopAPI = {
     else if (action.kind === 'remove') mcpConnectors = mcpConnectors.filter(({ id }) => id !== action.id);
     else if (action.kind === 'discover') {
       const connector = mcpConnectors.find(({ id }) => id === action.id)!;
-      connector.tools = [{ name: 'search', description: '查找资料', readOnlyHint: true, digest: 'f'.repeat(64), allowed: false }];
+      connector.tools = [{ name: 'search', description: '查找资料', readOnlyHint: true, destructiveHint: false,
+        idempotentHint: false, openWorldHint: true, digest: 'f'.repeat(64), allowed: false }];
     } else if (action.kind === 'allow') {
       mcpConnectors.find(({ id }) => id === action.id)!.tools.find(({ name }) => name === action.name)!.allowed = action.enabled;
     }
@@ -214,6 +220,7 @@ const api: DesktopAPI = {
   outboundLimit: async () => outboundLedger,
   saveOutboundLimit: async (cap) => { outboundLedger = { ...outboundLedger, cap }; return structuredClone(outboundLedger); },
   testHostConnection: async (input) => { calls.push({ kind: 'test-host', input }); return { status: 'success', latencyMs: 42, hostKey: 'unknown' }; },
+  hostCredentialPresence: async () => ({ password: false, passphrase: false, proxyPassword: false, x11Cookie: false }),
   saveModelProfile: async (profile) => { calls.push({ kind: 'profile', profile }); },
   saveReviewSettings: async (settings) => { calls.push({ kind: 'review-settings', settings }); },
   saveSubagentModel: async (selection) => { calls.push({ kind: 'subagent-model', selection }); },

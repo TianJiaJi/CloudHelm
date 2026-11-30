@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { redactOutput } from '@cloudhelm/core';
-import { McpClient, StreamableHttpTransport, type McpFetch } from '@earendil-works/pi-mcp';
+import { parseMcpHttpUrl, redactOutput } from '@cloudhelm/core';
+import { McpClient, StdioTransport, StreamableHttpTransport, type McpFetch, type McpTransport } from '@earendil-works/pi-mcp';
 
 const RESPONSE_BYTES = 128 * 1024;
 const MAX_TOOLS = 64;
@@ -12,10 +12,20 @@ export interface DiscoveredMcpTool {
   description?: string;
   inputSchema: Record<string, unknown>;
   readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
 }
 
+/** Where to discover: an http(s) endpoint (loopback http allowed) or a local
+ * stdio command (npx/uvx style). Values ride main-process memory only. */
+export type McpDiscoveryTarget =
+  | { kind: 'http'; url: string; headers?: Record<string, string> }
+  | { kind: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; cwd?: string };
+
 export function mcpToolDigest(tool: DiscoveredMcpTool): string {
-  return createHash('sha256').update(JSON.stringify([tool.name, tool.description, tool.readOnlyHint, tool.inputSchema])).digest('hex');
+  return createHash('sha256').update(JSON.stringify([tool.name, tool.description, tool.readOnlyHint,
+    tool.destructiveHint, tool.idempotentHint, tool.openWorldHint, tool.inputSchema])).digest('hex');
 }
 
 function projectTool(value: unknown): DiscoveredMcpTool {
@@ -26,14 +36,23 @@ function projectTool(value: unknown): DiscoveredMcpTool {
     || !tool.inputSchema || typeof tool.inputSchema !== 'object' || Array.isArray(tool.inputSchema)
     || (tool.inputSchema as Record<string, unknown>).type !== 'object'
     || Buffer.byteLength(JSON.stringify(tool.inputSchema), 'utf8') > 12 * 1024) throw new Error('MCP 工具声明无效');
-  return { name: tool.name, description: tool.description as string | undefined, inputSchema: tool.inputSchema as Record<string, unknown>,
-    readOnlyHint: (tool.annotations as { readOnlyHint?: unknown } | undefined)?.readOnlyHint === true };
+  const annotations = (tool.annotations ?? {}) as Record<string, unknown>;
+  return { name: tool.name, description: tool.description as string | undefined,
+    inputSchema: tool.inputSchema as Record<string, unknown>,
+    readOnlyHint: annotations.readOnlyHint === true, destructiveHint: annotations.destructiveHint === true,
+    idempotentHint: annotations.idempotentHint === true, openWorldHint: annotations.openWorldHint === true };
 }
 
 /** Discover once, without exposing tools, resources, ambient config or credentials to the model.
- * The caller must supply an egress-controlled HTTP implementation; this adapter never uses global fetch. */
-export async function discoverMcpTools(endpoint: string, fetchApproved: McpFetch, signal: AbortSignal): Promise<DiscoveredMcpTool[]> {
-  return withConnection(endpoint, fetchApproved, signal, listTools);
+ * The caller must supply an egress-controlled HTTP implementation for http targets; this adapter
+ * never uses global fetch. stdio targets spawn the configured command directly and never touch
+ * the network. */
+export async function discoverMcpTools(target: McpDiscoveryTarget, fetchApproved: McpFetch, signal: AbortSignal): Promise<DiscoveredMcpTool[]> {
+  if (target.kind === 'stdio') {
+    return withClient(new StdioTransport({ command: target.command, args: target.args, env: target.env, cwd: target.cwd,
+      stderr: 'pipe', maxMessageBytes: RESPONSE_BYTES }), signal, listTools);
+  }
+  return withConnection(target, fetchApproved, signal, listTools);
 }
 
 interface McpCallBinding {
@@ -52,7 +71,7 @@ export async function callApprovedMcpTool(endpoint: string, binding: McpCallBind
   const args: unknown = JSON.parse(argumentsJson);
   if (!args || typeof args !== 'object' || Array.isArray(args) || JSON.stringify(args) !== argumentsJson) throw new Error('MCP 参数未精确绑定');
   let dispatched = false;
-  return withConnection(endpoint, fetchApproved, signal, async (client, deadline) => {
+  return withConnection({ url: endpoint }, fetchApproved, signal, async (client, deadline) => {
     const tool = (await listTools(client, deadline)).find((entry) => entry.name === name);
     if (!tool?.readOnlyHint || mcpToolDigest(tool) !== digest) throw new Error('MCP 工具已变化或未声明只读');
     const result = await client.callTool(name, args as Record<string, unknown>, { signal: deadline });
@@ -69,14 +88,22 @@ export async function callApprovedMcpTool(endpoint: string, binding: McpCallBind
   });
 }
 
-async function withConnection<T>(endpoint: string, fetchApproved: McpFetch, signal: AbortSignal,
-  use: (client: McpClient, deadline: AbortSignal) => Promise<T>, dispatch?: (params: Record<string, unknown> | undefined) => void): Promise<T> {
-  const url = new URL(endpoint);
-  if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.search) throw new Error('MCP 地址必须是无凭据的 HTTPS URL');
+async function withClient<T>(transport: McpTransport, signal: AbortSignal,
+  use: (client: McpClient, deadline: AbortSignal) => Promise<T>): Promise<T> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]);
   deadline.throwIfAborted();
   const client = new McpClient({ name: 'CloudHelm', version: '1', requestTimeoutMs: TIMEOUT_MS, capabilities: {} });
-  const transport = new StreamableHttpTransport({ url, maxMessageBytes: RESPONSE_BYTES, openGetStream: false, reconnect: { maxRetries: 0 },
+  try {
+    await client.connect(transport);
+    return await use(client, deadline);
+  } finally { await client.close(); }
+}
+
+async function withConnection<T>(target: { url: string; headers?: Record<string, string> }, fetchApproved: McpFetch, signal: AbortSignal,
+  use: (client: McpClient, deadline: AbortSignal) => Promise<T>, dispatch?: (params: Record<string, unknown> | undefined) => void): Promise<T> {
+  const url = parseMcpHttpUrl(target.url);
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]);
+  const transport = new StreamableHttpTransport({ url, headers: target.headers, maxMessageBytes: RESPONSE_BYTES, openGetStream: false, reconnect: { maxRetries: 0 },
     fetch: async (input, init) => {
       deadline.throwIfAborted();
       const method = init?.method;
@@ -97,10 +124,7 @@ async function withConnection<T>(endpoint: string, fetchApproved: McpFetch, sign
       }
       return response;
     } });
-  try {
-    await client.connect(transport);
-    return await use(client, deadline);
-  } finally { await client.close(); }
+  return withClient(transport, signal, use);
 }
 
 async function listTools(client: McpClient, deadline: AbortSignal): Promise<DiscoveredMcpTool[]> {

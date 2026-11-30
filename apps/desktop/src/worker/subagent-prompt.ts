@@ -5,7 +5,7 @@ import type { LocalScope, SubagentAgentKind } from '@cloudhelm/contracts';
  * design doc and fixture expectations stay in lockstep. P6 owns the full
  * prompt: identity, capability, ask_main discipline, push rules and the D7
  * injection slots. */
-export const SUBAGENT_PROMPT_VERSION = 3;
+export const SUBAGENT_PROMPT_VERSION = 4;
 
 export interface SubagentPromptOptions {
   taskId: string;
@@ -45,7 +45,7 @@ export function buildSubagentSystemPrompt(options: SubagentPromptOptions): strin
     '',
     '## 可用能力',
     '- 本地工具：read、bash、edit、write、grep、find、ls、powershell 等内置工具。',
-    '- 已启用的 MCP 服务器与已发布的 CloudHelm Skills；可用 curl 抓取完成简报所需的公开资料。',
+    '- 已启用的 MCP 服务器与已发布的 CloudHelm Skills（技能物化在工作区 skills/ 目录，含附属脚本与数据文件，可按相对路径读取执行）；可用 curl 抓取完成简报所需的公开资料。',
     '- 调研中沉淀出可复用的操作流程时，用 propose_skill 提炼为技能提案；经用户审核发布后，后续子代理会自动获得它。',
     '- 拿不准且影响走向的事，用 ask_main 向主 agent（或经其转达的用户）提问。',
     '- 完成后必须调用 submit_handoff 提交结构化收据；这是唯一收口方式，未提交收据任务不算完成。',

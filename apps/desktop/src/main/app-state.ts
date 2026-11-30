@@ -6,7 +6,7 @@ import { attachArchivedCapability, persistHostCapability } from './host-capabili
 import { ConversationInputStore } from './conversation-input-store.js';
 import { ConversationThinking, taskWithModel } from './conversation-thinking.js';
 import { recoverOperation } from './operation-recovery.js';
-import { createHostSettings, editHostSettings, readHostCredentials } from './host-settings.js';
+import { createHostSettings, editHostSettings, hostCredentialPresence, readHostCredentials } from './host-settings.js';
 import type { HostCredentialsPatch } from '@cloudhelm/contracts';
 import { customModelLimits, modelThinking } from '@cloudhelm/adapters';
 import { randomUUID } from 'node:crypto';
@@ -176,9 +176,9 @@ export class AppState {
     return resolveHostRiskBindings(this.hosts);
   }
 
-  editHost(id: string, draft: HostDraft, newSecret?: string, credentials?: HostCredentialsPatch): HostView {
-    return editHostSettings(this.hostSettingsContext(), id, draft, newSecret, credentials);
-  }
+  editHost(id: string, draft: HostDraft, newSecret?: string, credentials?: HostCredentialsPatch): HostView { return editHostSettings(this.hostSettingsContext(), id, draft, newSecret, credentials); }
+
+  hostCredentialPresence(id: string): import('@cloudhelm/contracts').HostCredentialPresence { return hostCredentialPresence(this.getHost(id), (key) => this.secret(key)); }
 
   getTask(id: string): TaskView {
     const task = this.tasks.get(id);

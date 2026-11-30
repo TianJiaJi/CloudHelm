@@ -73,7 +73,7 @@ export async function checkComposer(page, screenshot) {
   await page.getByRole('menu', { name: 'MCP 操作' }).getByRole('menuitem', { name: 'MCP 设置' }).click();
   const mcp = page.getByRole('tabpanel', { name: 'MCP' });
   await mcp.getByLabel('连接器名称').fill('资料库');
-  await mcp.getByLabel('MCP HTTPS 地址').fill('https://docs.example.com/mcp');
+  await mcp.getByLabel('MCP 地址').fill('https://docs.example.com/mcp');
   await mcp.getByRole('button', { name: '添加连接器' }).click();
   const connector = mcp.getByRole('region', { name: '资料库' });
   await connector.getByRole('button', { name: '发现工具' }).click();

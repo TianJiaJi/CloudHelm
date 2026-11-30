@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import type { ReserveModelAttempt } from '@cloudhelm/adapters';
 import { createLocalAgentSession, subagentArtifactsDirectory, subagentMirrorText,
   type LocalAgentAction, type LocalAgentSession, type LocalAgentTurnResult } from '@cloudhelm/adapters';
-import type { SessionProfile, SubagentResourceSnapshot } from '@cloudhelm/core';
+import { ActionRecorder } from '@cloudhelm/application';
+import type { DiagnosticEvent, SessionProfile, SubagentResourceSnapshot } from '@cloudhelm/core';
 import type { AppEvent, DelegateStatusResult, DelegateWaitResult, LocalScope, SubagentActionEvent,
   SubagentAgentKind, SubagentAgentRecord, SubagentAgentStatus, SubagentAnswerPayload, SubagentReceipt } from '@cloudhelm/contracts';
 import { hasJournalCredentials } from './journal-secrets.js';
@@ -12,7 +13,7 @@ import { createSubagentAskMainTool, type SubagentAskOutcome, type SubagentAskReq
 import { createSubagentHandoffTool } from './subagent-handoff-tool.js';
 import { createSubagentPushTool, type SubagentPushChannel } from './subagent-push-tool.js';
 import { buildSubagentSystemPrompt } from './subagent-prompt.js';
-import type { JobEventNotification } from './tool-action-hook.js';
+import { createJsonlSink, type JobEventNotification } from './tool-action-hook.js';
 
 export const LOCAL_AGENT_MAX_ACTIVE = 2;
 export const LOCAL_AGENT_IDLE_RECYCLE_MS = 10 * 60_000;
@@ -59,6 +60,8 @@ export interface LocalAgentManagerConfig {
   resources(): SubagentResourceSnapshot;
   event(event: AppEvent): void;
   parentTurnActive(): boolean;
+  /** Diagnostic sink for the per-agent action recorder; absent drops sink errors silently. */
+  diagnostic?: (event: DiagnosticEvent) => void;
   /** Remote push channel; absent disables push_artifact entirely. */
   push?: SubagentPushChannel;
   maxActive?: number;
@@ -71,6 +74,9 @@ interface AgentEntry {
   record: SubagentAgentRecord;
   recentActions: SubagentActionEvent[];
   waiters: Set<() => void>;
+  /** Per-agent replay journal (subagents/{agentId}/actions.jsonl); parallel to
+   * the main agent's actions.jsonl, one line per mirrored action. */
+  actionRecorder?: ActionRecorder;
   /** Runtime-only push-denial accounting per resolved artifact path. */
   pushDenied: Map<string, number>;
   /** I9 observability counters, maintained on every mirrored action. */
@@ -288,6 +294,12 @@ export class LocalAgentManager {
   private async launch(entry: AgentEntry, storageDirectory: string, briefing: string): Promise<void> {
     const agentId = entry.record.agentId;
     const directory = join(storageDirectory.replace(/[\\/]+$/u, ''), 'subagents', agentId);
+    // Parallel replay journal: one actions.jsonl per subagent next to the main
+    // agent's, written through the same record-only funnel (W6).
+    entry.actionRecorder = new ActionRecorder(
+      createJsonlSink(join(directory, 'actions.jsonl'),
+        (error) => this.config.diagnostic?.({ event: 'subagent-action-recorder.sink-failed', level: 'error', error: String(error) })),
+      (error) => this.config.diagnostic?.({ event: 'subagent-action-recorder.failed', level: 'error', error: String(error) }));
     // push_artifact exists only when the spawn bound a target host and the
     // assembly provided the remote push channel; the model can never pick a host.
     const pushTool = this.config.push && entry.record.targetHostId
@@ -318,7 +330,7 @@ export class LocalAgentManager {
           // the main agent uses; published skills reach future subagents via
           // the P8 resource injection.
           createProposeSkillTool(() => this.assertActive(entry), (draft) =>
-            this.config.event({ type: 'skill-draft-proposed', taskId: this.config.taskId, draft }),
+            this.config.event({ type: 'skill-draft-proposed', taskId: this.config.taskId, draft, origin: `subagent:${agentId}` }),
           SUBAGENT_SKILL_PROPOSAL_DESCRIPTION),
           ...(pushTool ? [pushTool] : [])],
         reserve: this.config.reserve,
@@ -527,6 +539,17 @@ export class LocalAgentManager {
       ...(action.durationMs !== undefined ? { durationMs: action.durationMs } : {}), createdAt: action.createdAt };
     entry.recentActions.push(event);
     if (entry.recentActions.length > LOCAL_AGENT_RECENT_ACTIONS_MAX) entry.recentActions.shift();
+    // W6: every mirrored action also lands in this agent's own replay journal;
+    // sink failures are diagnostic-only and never affect the action.
+    entry.actionRecorder?.record({
+      taskId: action.taskId, action: 'subagent.action',
+      label: action.tool ?? action.kind,
+      params: { agentId: event.agentId, kind: event.kind, ...(event.tool !== undefined ? { tool: event.tool } : {}),
+        ...(event.phase !== undefined ? { phase: event.phase } : {}), text: event.text,
+        ...(event.isError !== undefined ? { isError: event.isError } : {}) },
+      outcome: { status: event.phase === 'start' ? 'start' : event.isError === true ? 'error' : 'ok' },
+      durationMs: event.durationMs ?? 0
+    });
     this.config.event({ type: 'subagent-action', taskId: this.config.taskId, value: { ...event } });
   }
 

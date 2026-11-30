@@ -15,3 +15,4 @@ export * from './sudo-credential-cache.js';
 export * from './prepare-message.js';
 export * from './prepare-message-context.js';
 export * from './action-recorder.js';
+export * from './skill-proposals.js';
