@@ -7,6 +7,7 @@ import type { SessionProfile, SubagentResourceSnapshot } from '@cloudhelm/core';
 import type { AppEvent, DelegateStatusResult, DelegateWaitResult, LocalScope, SubagentActionEvent,
   SubagentAgentKind, SubagentAgentRecord, SubagentAgentStatus, SubagentAnswerPayload, SubagentReceipt } from '@cloudhelm/contracts';
 import { hasJournalCredentials } from './journal-secrets.js';
+import { createProposeSkillTool, SUBAGENT_SKILL_PROPOSAL_DESCRIPTION } from './propose-skill-tool.js';
 import { createSubagentAskMainTool, type SubagentAskOutcome, type SubagentAskRequest } from './subagent-ask-main-tool.js';
 import { createSubagentHandoffTool } from './subagent-handoff-tool.js';
 import { createSubagentPushTool, type SubagentPushChannel } from './subagent-push-tool.js';
@@ -303,6 +304,13 @@ export class LocalAgentManager {
         profile: this.config.profile(),
         tools: [createSubagentHandoffTool((receipt) => this.commitReceipt(agentId, receipt)),
           createSubagentAskMainTool((request) => this.askMain(agentId, request)),
+          // v1.5 self-improvement loop: a distilled procedure enters the same
+          // human-reviewed draft pipeline (skill-draft-proposed → 审核 → 发布)
+          // the main agent uses; published skills reach future subagents via
+          // the P8 resource injection.
+          createProposeSkillTool(() => this.assertActive(entry), (draft) =>
+            this.config.event({ type: 'skill-draft-proposed', taskId: this.config.taskId, draft }),
+          SUBAGENT_SKILL_PROPOSAL_DESCRIPTION),
           ...(pushTool ? [pushTool] : [])],
         reserve: this.config.reserve,
         resources: this.config.resources(),

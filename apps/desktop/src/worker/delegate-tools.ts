@@ -7,7 +7,8 @@ const WAIT_DEFAULT_SECONDS = 60;
 const FORMATTED_RESULT_MAX = 20_000;
 
 const spawnParameters = Type.Object({
-  briefing: Type.String({ minLength: 1, maxLength: 8000 }),
+  briefing: Type.String({ minLength: 1, maxLength: 8000,
+    description: 'Self-contained briefing: goal and acceptance criteria, relevant context excerpts, file inventory (local selections and task downloads), remote push target for prepare work, and the working language. The subagent cannot see your conversation history.' }),
   targetHostId: Type.Optional(Type.String()),
   kind: Type.Optional(Type.Union([Type.Literal('prepare'), Type.Literal('research')]))
 });
@@ -82,7 +83,7 @@ async function runDelegate<T>(operation: () => Promise<T> | T,
 export function createDelegateTools(manager: LocalAgentManager, options: { storageAvailable(): boolean }): BusinessTool<never>[] {
   const spawnTool: BusinessTool<SpawnParameters> = {
     name: 'delegate_spawn', label: 'Spawn a local subagent', parameters: spawnParameters, replay: 'never',
-    description: '异步创建本地子代理并交付简报，返回 agentId；用 delegate_wait 收口。',
+    description: '异步创建本地子代理并交付简报，返回 agentId；用 delegate_wait 收口。简报必须自足：子代理看不到你的对话历史——写清目标与验收标准、必要背景摘录、相关文件清单（选区与任务下载目录）、prepare 时的推送目标路径与工作语言。',
     available: () => options.storageAvailable() && manager.canSpawn(),
     execute: async (_id, input) => runDelegate(() => manager.spawn(input), ({ agentId }) =>
       `子代理已创建：${agentId}。简报已交付，回合进行中。使用 delegate_wait 等待结果。`)

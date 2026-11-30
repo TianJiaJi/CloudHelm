@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import type { SkillSelection } from '@cloudhelm/contracts';
 import changeSafety from '../../resources/skills/change-safety/SKILL.md?raw';
 import incidentDiscipline from '../../resources/skills/incident-discipline/SKILL.md?raw';
+import delegationPlaybook from '../../resources/skills/delegation-playbook/SKILL.md?raw';
+import toolCombination from '../../resources/skills/tool-combination/SKILL.md?raw';
 
 const MAX_SKILLS = 16;
 const MAX_DESCRIPTION_LENGTH = 240;
@@ -63,6 +65,8 @@ export function createSkillCatalog(sources: readonly BundledSource[]) {
 export function createBundledSkillCatalog() {
   return createSkillCatalog([
     { id: 'change-safety', version: 1, text: changeSafety },
-    { id: 'incident-discipline', version: 1, text: incidentDiscipline }
+    { id: 'incident-discipline', version: 1, text: incidentDiscipline },
+    { id: 'delegation-playbook', version: 1, text: delegationPlaybook },
+    { id: 'tool-combination', version: 1, text: toolCombination }
   ]);
 }

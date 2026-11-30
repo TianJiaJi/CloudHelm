@@ -270,6 +270,30 @@ describe('local agent manager', () => {
     expect(f.manager.answer({ agentId, answer: '继续' })).toBe('answered');
   });
 
+  it('forwards subagent skill proposals into the human-reviewed draft pipeline', async () => {
+    let request = 0;
+    const f = await managerSetup(async () => {
+      request += 1;
+      if (request === 1) return { calls: [{ id: 'p1', name: 'propose_skill', arguments: {
+        id: 'backup-audit', description: '备份目录审计流程', body: '按日期分桶清点，再逐类核对。' } }] };
+      if (request === 2) return { calls: [{ id: 'h1', name: 'submit_handoff', arguments: structuredClone(RESEARCH_RECEIPT) }] };
+      return { text: '完成。' };
+    });
+    const { agentId } = f.manager.spawn({ briefing: '清点备份目录并沉淀审计流程。', kind: 'research' });
+    await vi.waitFor(() => {
+      const proposal = f.events.find((event): event is Extract<AppEvent, { type: 'skill-draft-proposed' }> =>
+        event.type === 'skill-draft-proposed');
+      expect(proposal).toMatchObject({ taskId: 'task-1', draft: { id: 'backup-audit', description: '备份目录审计流程' } });
+    }, { timeout: 5000 });
+    // The proposal rides the same human-reviewed channel the main agent uses.
+    const tools = f.fixture.requests[0]!.tools ?? [];
+    expect(tools.map((tool) => tool.function.name)).toContain('propose_skill');
+    expect(tools.find((tool) => tool.function.name === 'propose_skill')?.function.description).toContain('后续任务会自动采用');
+    expect(toolResult(f.fixture.requests[1]!, 'p1')).toContain('技能尚未发布');
+    const outcome = await f.manager.wait(agentId, 20_000);
+    expect(outcome).toEqual({ status: 'done', receipt: RESEARCH_RECEIPT });
+  });
+
   it('restores persisted records: live states become interrupted and terminal states survive verbatim', async () => {
     const f = await managerSetup(async () => ({ text: '完成。' }));
     f.manager.restore([

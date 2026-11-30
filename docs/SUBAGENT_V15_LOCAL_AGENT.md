@@ -44,7 +44,7 @@ jobEvents 搭车：subagent finished / subagent needs input
 
 | 工具 | 参数 | 语义 |
 |---|---|---|
-| `delegate_spawn` | `{ briefing, targetHostId, kind: 'prepare'\|'research' }` | **即时返回** `{agentId, status:'running'}`。校验：活跃 ≤2/任务、任务运行中、workspace 建好、首 turn 入队 |
+| `delegate_spawn` | `{ briefing, targetHostId, kind: 'prepare'\|'research' }` | **即时返回** `{agentId, status:'running'}`。校验：活跃 ≤2/任务、任务运行中、workspace 建好、首 turn 入队。**简报必须自足**（工具 schema 描述钉死）：目标与验收标准、必要背景摘录、文件清单（选区与任务下载目录）、prepare 的推送目标与工作语言——子代理看不到主 agent 对话历史 |
 | `delegate_send` | `{ agentId, message }` | **双语义**：`needs_input` 态=回答投递（resolve 挂起的 ask_main），返回 `{status:'answered'}`；`idle` 态=新指令入队触发新 turn，返回 `{status:'running'}`；`running` 态=isError 拒绝；终态与迟到投递=isError 并提示原因。均即时返回 |
 | `delegate_kill` | `{ agentId }` | `session.abort()` + dispose；迟到收据丢弃（仅 kill 语义）；pending 推送与挂起提问随 signal 中止 |
 | `delegate_wait` | `{ agentId, timeoutSeconds? }` | **合流点**。默认 60s、单次上限 300s。入口先查台账（done/needs_input/存档态秒回）；running 时对**台账事件信号、timeout、pi abort 信号三路 Promise.race**；超时返回 `{status:'running', elapsedMs, latestAction}`；阻塞期间零模型请求；用户 Esc（pi 原生 AbortSignal）→ 主 agent 回对话，子代理照跑、收据照落账 |
@@ -70,6 +70,7 @@ jobEvents 搭车：subagent finished / subagent needs input
 - `submit_handoff`：收据强制收口（§11），落账台账并触发 wait 信号。
 - `ask_main`：双向询问（§6）。
 - `push_artifact`：产物受控推送（§8）。
+- `propose_skill`：技能提案反哺（v1.5 组合增强）。复用主 agent 同一工具与审核链：提案以 `skill-draft-proposed` 事件（taskId=父任务）进入 stageSkillDraft → 用户在 设置 → Skills 审核 → 发布后经 §15 注入机制惠及后续子代理。工具描述为子代理专用文案（鼓励主动沉淀），主 agent 版描述保持按需提案。
 - MCP 与已发布 Skills 自动接入（§15）。
 
 ## 4. 生命周期与状态机
@@ -228,7 +229,7 @@ ask_main { question, options?, timeoutMinutes? }   // 默认 10 分钟，上限 
 
 **子代理系统提示词**（独立文件）：
 - **你是谁**：你是 CloudHelm 主 agent 派发的子代理，运行在用户本地电脑上的独立会话与独立 workspace（路径由后端注入）；你不是主 agent，不接触远端主机。
-- **你要干嘛**：完成简报交给你的任务（调查或备货）；期间可用内置工具、MCP、Skills、curl；拿不准且影响走向的事用 ask_main 提问（超时自行拍板记 alternatives）；备货产物经 push_artifact 推送到目标主机（唯一受控推送通道，推送结果入收据）；完成必须 submit_handoff 交结构化收据，不留后台进程。
+- **你要干嘛**：完成简报交给你的任务（调查或备货）；期间可用内置工具、MCP、Skills、curl；拿不准且影响走向的事用 ask_main 提问（超时自行拍板记 alternatives）；备货产物经 push_artifact 推送到目标主机（唯一受控推送通道，推送结果入收据）；调研中沉淀出可复用流程时用 propose_skill 提炼为提案（仅提案，需用户审核发布）；完成必须 submit_handoff 交结构化收据，不留后台进程。
 - **约束清单**：不 ssh/scp/rsync 连接任何远端主机；不向任意网络端点外发任务数据；workspace 外只读且仅限选区与任务输入（含任务下载目录）；任何写入仅限 workspace；高危命令慎用；push_artifact 拒绝已存在目标、denied 达 2 次必须 ask_main 请示或如实入收据放弃；ask_main 纪律；收据格式说明。
 - **D7 后端注入位**：目标 host profile、选区路径清单、任务下载目录、workspace 与产物目录路径、语言规则。
 
@@ -237,6 +238,8 @@ ask_main { question, options?, timeoutMinutes? }   // 默认 10 分钟，上限 
 - 子代理自动获得**已发布且启用**的 CloudHelm Skills（物化为 workspace `skills/<id>/SKILL.md`，经 DefaultResourceLoader `additionalSkillPaths` 注入——loader 内部等价于 `loadSkills({includeDefaults:false})` 只扫显式路径，`<available_skills>` 段随系统提示词自动生成）与**设置中已启用**的 MCP server（`createMcpExtension` inline factory，exposure `direct`、`autoEnableCodemode:false`，仅 HTTPS，`reconnect:{maxRetries:0}`）。对"自由组合"哲学是回归而非放宽（已评审接受）。
 - **快照推送**：主进程启动时与设置变更时（MCP 连接器、技能库任一变动）向 worker 推 `update-subagent-resources` RuntimeCall；worker 用 `validateSubagentResources`（core 校验权威，contracts 镜像类型测试钉死防漂移）复核后才装配会话。推送失败非致命：已 spawn 的子代理维持旧快照，下次变更或启动时重推。
 - **凭据字段审计**：MCP server 连接配置中的凭据字段（Authorization、token 等）不得出现在任何注入子代理模型的文本（系统提示词、available_skills、工具描述）——单测钉死。
+- **内置技能包（v1.5 组合增强后共 4 个）**：`change-safety`、`incident-discipline`、`delegation-playbook`（主 agent 委托编排纪律：何时委托、自足简报构成、等待与转达、终止与重建）、`tool-combination`（子代理多源调研：工具选择次序、验证阶梯、灵活性边界、沉淀）。bundled 技能默认启用，主 agent 与子代理共用同一技能库。
+- **技能反哺闭环（v1.5 组合增强）**：子代理 `propose_skill` 提案 → `skill-draft-proposed` 事件（taskId=父任务，运行中）→ main 复用既有 stageSkillDraft 审核 → 用户批准发布 → 技能库变更触发快照重推，后续子代理经物化注入自动获得。跨会话自改进，审核权始终在用户；提案上限（每任务 ≤3、发布 ≤48）沿用既有防线。
 
 ## 16. 模型配置
 

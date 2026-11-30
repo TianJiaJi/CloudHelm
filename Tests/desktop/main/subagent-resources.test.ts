@@ -44,6 +44,6 @@ describe('subagent resource snapshot', () => {
   it('returns no MCP servers and the default enabled catalog before any configuration', () => {
     const snapshot = subagentResourceSnapshot(store);
     expect(snapshot.mcpServers).toEqual([]);
-    expect(snapshot.skills.map((skill) => skill.id).sort()).toEqual(['change-safety', 'incident-discipline']);
+    expect(snapshot.skills.map((skill) => skill.id).sort()).toEqual(['change-safety', 'delegation-playbook', 'incident-discipline', 'tool-combination']);
   });
 });

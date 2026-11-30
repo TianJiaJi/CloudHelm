@@ -7,9 +7,16 @@ const parameters = Type.Object({
   body: Type.String({ maxLength: 8192, description: 'Markdown knowledge only; do not include private data, credentials, or copied host output' })
 }, { additionalProperties: false });
 
-export function createProposeSkillTool(assertActive: () => void, propose: (draft: KnowledgeDraft) => void): BusinessTool<KnowledgeDraft> {
+const MAIN_AGENT_DESCRIPTION = 'When the user asks to create a reusable skill, draft one in Markdown. Submit a proposal only; it cannot replace an existing skill, run code, change permissions or become active until the user approves it in Settings → Skills. Do not include private data, credentials, or raw host output. Do not claim it has been published.';
+
+/** Subagent flavor (v1.5): proactive — propose a distilled procedure whenever
+ *  the run produced one, so the loop improves across sessions after review. */
+export const SUBAGENT_SKILL_PROPOSAL_DESCRIPTION = '调研或备货过程中沉淀出可复用的操作流程时，把它提炼成简短的 Markdown 技能提案；仅是提案，需用户在 设置 → Skills 审核发布，发布后后续任务会自动采用。不与既有技能同名；不含隐私数据、凭据或原始主机输出；不得声称已发布。';
+
+export function createProposeSkillTool(assertActive: () => void, propose: (draft: KnowledgeDraft) => void,
+  description: string = MAIN_AGENT_DESCRIPTION): BusinessTool<KnowledgeDraft> {
   return { name: 'propose_skill', label: 'Propose a new knowledge skill', parameters, replay: 'never',
-    description: 'When the user asks to create a reusable skill, draft one in Markdown. Submit a proposal only; it cannot replace an existing skill, run code, change permissions or become active until the user approves it in Settings → Skills. Do not include private data, credentials, or raw host output. Do not claim it has been published.',
+    description,
     execute: async (_callId, input, signal) => {
       signal?.throwIfAborted();
       assertActive();

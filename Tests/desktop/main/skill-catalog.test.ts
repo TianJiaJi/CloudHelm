@@ -9,7 +9,7 @@ describe('built-in knowledge catalog', () => {
   it('lists only exact allowlisted metadata and loads the matching document', () => {
     const catalog = createBundledSkillCatalog();
     const metadata = catalog.list();
-    expect(metadata.map(({ id }) => id)).toEqual(['change-safety', 'incident-discipline']);
+    expect(metadata.map(({ id }) => id)).toEqual(['change-safety', 'incident-discipline', 'delegation-playbook', 'tool-combination']);
     expect(Object.isFrozen(metadata)).toBe(true);
     for (const entry of metadata) {
       expect(entry).not.toHaveProperty('body');
