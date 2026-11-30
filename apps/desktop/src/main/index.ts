@@ -166,6 +166,25 @@ function registerIpc(): void {
     }
   });
   registerMcpSettingsIpc(store, () => { void pushSubagentResources(); });
+  // v1.5 P10: settings-driven subagent model. Saving persists the selection
+  // with its own credentialRevision snapshot, then pushes the resolved
+  // override to live tasks (absent profile = inherit the conversation model).
+  // A failed live push pauses tasks so future spawns never run on a stale
+  // model silently, mirroring the reviewer settings failure policy.
+  ipcMain.handle('cloudhelm:save-subagent-model', async (_event, selection: Parameters<DesktopAPI['saveSubagentModel']>[0]) => {
+    state.saveSubagentModel(selection ?? null);
+    const configured = state.subagentModelSelection() ? state.subagentRuntimeProfile({ provider: '', modelId: '', apiKey: '' }) : undefined;
+    const tasks = state.snapshot().conversations;
+    try {
+      for (const task of tasks) {
+        if (!await runtime.call<boolean>({ method: 'has-task', taskId: task.id })) continue;
+        await runtime.call({ method: 'set-subagent-model', taskId: task.id, ...(configured ? { profile: configured } : {}) });
+      }
+    } catch (error) {
+      await Promise.allSettled(tasks.map((task) => runtime.call({ method: 'pause-task', taskId: task.id })));
+      throw error;
+    }
+  });
   ipcMain.handle('cloudhelm:stop-subagent', (_event, taskId: string, id: string) => {
     if (typeof taskId !== 'string' || typeof id !== 'string') return;
     // v1.5 local agents carry the sa- prefix and route to the ledger kill path.

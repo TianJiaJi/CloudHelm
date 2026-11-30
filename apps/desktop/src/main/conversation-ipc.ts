@@ -81,6 +81,7 @@ export function registerConversationIpc({ store, references, sessionRoot, cleanu
     await runtime.call({ method: 'start-task', task, restored: true, thinkingLevel: thinkingForRestore(task),
       hosts: task.hostIds.map((id) => state.runtimeHost(id)),
       profile: profile!,
+      subagentProfile: profile ? state.subagentRuntimeProfile(profile) : undefined,
       priorOperations: snapshot.operations.filter((operation) => operation.taskId === task.id), priorInputs: state.queuedInputs(task.id),
       sessionDirectory: sessionDirectory(task) });
     await syncThinking(task.id);
@@ -103,7 +104,7 @@ export function registerConversationIpc({ store, references, sessionRoot, cleanu
         state.setTaskModel(task.id, profile);
         if (input.thinkingLevel !== undefined) state.thinkingPreferences.set(task.id, input.thinkingLevel);
         const current = state.getTask(task.id);
-        await runtime.call({ method: 'start-task', task: current, document, initialMessage, intent, thinkingLevel: input.thinkingLevel, sessionDirectory: sessionDirectory(current), hosts: current.hostIds.map((id) => state.runtimeHost(id)), profile });
+        await runtime.call({ method: 'start-task', task: current, document, initialMessage, intent, thinkingLevel: input.thinkingLevel, sessionDirectory: sessionDirectory(current), hosts: current.hostIds.map((id) => state.runtimeHost(id)), profile, subagentProfile: state.subagentRuntimeProfile(profile) });
         return current;
       });
     } catch (error) {

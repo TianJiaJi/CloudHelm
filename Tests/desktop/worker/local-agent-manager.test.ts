@@ -289,6 +289,9 @@ describe('local agent manager', () => {
     const tools = f.fixture.requests[0]!.tools ?? [];
     expect(tools.map((tool) => tool.function.name)).toContain('propose_skill');
     expect(tools.find((tool) => tool.function.name === 'propose_skill')?.function.description).toContain('后续任务会自动采用');
+    // The proposal event fires while the tool result is still being processed;
+    // the follow-up request only reaches the fixture afterwards.
+    await vi.waitFor(() => expect(f.fixture.requests.length).toBeGreaterThanOrEqual(2), { timeout: 5000 });
     expect(toolResult(f.fixture.requests[1]!, 'p1')).toContain('技能尚未发布');
     const outcome = await f.manager.wait(agentId, 20_000);
     expect(outcome).toEqual({ status: 'done', receipt: RESEARCH_RECEIPT });

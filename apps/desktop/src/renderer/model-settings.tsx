@@ -12,7 +12,7 @@ import { useTheme } from './theme-store.js';
 import styles from './model-settings.module.css';
 
 type Profile = AppSnapshot['profile'];
-type Section = 'api' | 'subscription' | 'review' | 'budget' | 'shortcuts' | 'appearance' | 'debug' | 'skills' | 'mcp';
+type Section = 'api' | 'subscription' | 'subagent' | 'review' | 'budget' | 'shortcuts' | 'appearance' | 'debug' | 'skills' | 'mcp';
 type Destination = { section: Section } | { providerId: string } | { close: true } | { externalAction(): void };
 type NavigationGuard = (next: () => void) => void;
 type Feedback = { kind: 'success' | 'error'; text: string } | null;
@@ -37,6 +37,9 @@ export function ModelSettingsDialog({ current, initialSection, close, report, re
   const [jevKey, setJevKey] = useState('');
   const [hasJevKey, setHasJevKey] = useState(current.hasJevKey);
   const [reviewer, setReviewer] = useState<ReviewSelection>(current.reviewer ?? { kind: 'current' });
+  const [subagentModel, setSubagentModel] = useState<{ provider: string; modelId: string } | null>(
+    current.subagentModel ? { provider: current.subagentModel.provider, modelId: current.subagentModel.modelId } : null);
+  const subagentMenu = useMenuAnchor();
   const reviewMenu = useMenuAnchor();
   const [reviewModels, setReviewModels] = useState<Array<{ provider: string; modelId: string; name: string }>>([]);
   const [disableJev, setDisableJev] = useState(false);
@@ -59,8 +62,11 @@ export function ModelSettingsDialog({ current, initialSection, close, report, re
   const apiDirty = loaded && configuration !== null && (draft.apiKey !== ''
     || draft.modelId !== configuration.initial.modelId || draft.baseUrl !== configuration.initial.baseUrl
     || draft.contextWindow !== configuration.initial.contextWindow || draft.maxTokens !== configuration.initial.maxTokens);
-  const dirty = section === 'api' ? apiDirty : section === 'review' && (jevKey !== '' || disableJev
-    || JSON.stringify(reviewer) !== JSON.stringify(current.reviewer ?? { kind: 'current' }));
+  const initialSubagent = current.subagentModel ? { provider: current.subagentModel.provider, modelId: current.subagentModel.modelId } : null;
+  const subagentDirty = JSON.stringify(subagentModel) !== JSON.stringify(initialSubagent);
+  const dirty = section === 'api' ? apiDirty : section === 'subagent' ? subagentDirty
+    : section === 'review' && (jevKey !== '' || disableJev
+      || JSON.stringify(reviewer) !== JSON.stringify(current.reviewer ?? { kind: 'current' }));
 
   useEffect(() => { void window.cloudhelm.availableModels().then(setReviewModels).catch(() => undefined); }, []);
 
@@ -148,6 +154,7 @@ export function ModelSettingsDialog({ current, initialSection, close, report, re
   function discardAndNavigate(): void {
     if (!pending) return;
     if (configuration) setDraft(configuration.initial);
+    setSubagentModel(initialSubagent);
     setJevKey('');
     setDisableJev(false);
     navigate(pending);
@@ -203,9 +210,23 @@ export function ModelSettingsDialog({ current, initialSection, close, report, re
     finally { setBusy(null); }
   }
 
+  async function saveSubagent(): Promise<boolean> {
+    if (busy) return false;
+    setBusy('save');
+    setFeedback(null);
+    try {
+      await window.cloudhelm.saveSubagentModel(subagentModel);
+      subagentMenu.close();
+      setFeedback({ kind: 'success', text: '子代理模型设置已保存，新创建的子代理将使用所选模型。' });
+      callback.current.report('');
+      return true;
+    } catch (error) { setFeedback({ kind: 'error', text: message(error) }); callback.current.report(errorMessage(error)); return false; }
+    finally { setBusy(null); }
+  }
+
   async function saveAndNavigate(): Promise<void> {
     if (!pending) return;
-    const saved = section === 'api' ? await saveApi() : await saveReview();
+    const saved = section === 'api' ? await saveApi() : section === 'subagent' ? await saveSubagent() : await saveReview();
     if (saved) navigate(pending);
     else setPending(null);
   }
@@ -250,6 +271,7 @@ export function ModelSettingsDialog({ current, initialSection, close, report, re
     </header>
     <nav className={styles.sections} role="tablist" aria-label="模型接入方式">
       {([{ id: 'api', label: 'API Key', icon: 'key' }, { id: 'subscription', label: '模型订阅 · 未开放', icon: 'subscription' },
+        { id: 'subagent', label: '子代理模型', icon: 'shield' },
         { id: 'review', label: 'AI 审核', icon: 'shield' }, { id: 'budget', label: '出站限制', icon: 'gauge' },
         { id: 'shortcuts', label: '快捷键', icon: 'keyboard' }, { id: 'appearance', label: '外观', icon: 'theme' },
         { id: 'skills', label: 'Skills', icon: 'shield' }, { id: 'mcp', label: 'MCP', icon: 'gauge' },
@@ -336,6 +358,39 @@ export function ModelSettingsDialog({ current, initialSection, close, report, re
       <Button onClick={() => requestNavigation({ section: 'api' })}>配置 API Key</Button>
     </div>}
 
+    {section === 'subagent' && <div className={styles.reviewPanel} role="tabpanel" id="model-panel-subagent" aria-labelledby="model-tab-subagent">
+      <div className={styles.providerHeading}><h2>子代理模型</h2>
+        <p>子代理（delegate spawn）使用的模型，与对话模型分开配置；缺省继承对话模型。</p></div>
+      <fieldset className={styles.reviewFields} disabled={busy !== null}>
+        <label id="subagent-model-label">子代理使用的模型</label>
+        <button type="button" className={styles.reviewSelect} aria-labelledby="subagent-model-label subagent-model-value"
+          aria-haspopup="menu" aria-expanded={!!subagentMenu.anchor} {...subagentMenu.trigger}>
+          <span id="subagent-model-value">{subagentModel
+            ? `${reviewModels.find((model) => model.provider === subagentModel.provider && model.modelId === subagentModel.modelId)?.name ?? subagentModel.modelId} · ${subagentModel.provider}`
+            : '继承对话模型（默认）'}</span>
+          <Icon name="chevron" size={14} />
+        </button>
+        {subagentMenu.anchor && <MenuSurface anchor={subagentMenu.anchor} label="子代理模型" align="start" className={styles.reviewMenu} close={subagentMenu.close}>
+          <button type="button" role="menuitem" aria-current={subagentModel === null ? 'true' : undefined}
+            onClick={() => { setSubagentModel(null); setFeedback(null); subagentMenu.close(); }}>
+            <span>继承对话模型（默认）</span>{subagentModel === null && <Icon name="check" size={14} />}
+          </button>
+          {reviewModels.map((model) => <button type="button" role="menuitem" key={`${model.provider}/${model.modelId}`}
+            aria-current={subagentModel?.provider === model.provider && subagentModel?.modelId === model.modelId ? 'true' : undefined}
+            title={`${model.name} · ${model.provider} / ${model.modelId}`}
+            onClick={() => { setSubagentModel({ provider: model.provider, modelId: model.modelId }); setFeedback(null); subagentMenu.close(); }}>
+            <span>{model.name} · {model.provider}</span>
+            {subagentModel?.provider === model.provider && subagentModel?.modelId === model.modelId && <Icon name="check" size={14} />}
+          </button>)}
+        </MenuSurface>}
+        <p className={styles.hint}>所选模型必须已在 API Key 段配置密钥。保存后只影响之后创建的子代理；运行中的子代理保持原模型。</p>
+      </fieldset>
+      <div className={styles.reviewExplanation}><h3>何时生效</h3>
+        <p>新对话与恢复的对话按此设置创建子代理；运行中对话会在保存时同步，之后的 spawn 生效。</p>
+        <p>子代理不持有目标主机凭据，产物推送仍逐笔经 SafetyGate 审批。</p></div>
+      <FeedbackLine feedback={feedback} />
+    </div>}
+
     {section === 'review' && <div className={styles.reviewPanel} role="tabpanel" id="model-panel-review" aria-labelledby="model-tab-review">
       <div className={styles.providerHeading}><h2>AI 安全审核</h2><p>第二档审核的模型连接，与聊天模型分开配置。</p></div>
       <div className={styles.reviewStatus}><SettingsIcon kind="shield" /><div><strong>{reviewer.kind === 'jev' ? 'Jev 独立审核' : reviewer.kind === 'model' ? '指定模型独立审核' : '当前对话模型独立审核'}</strong>
@@ -399,6 +454,7 @@ export function ModelSettingsDialog({ current, initialSection, close, report, re
 
     <footer className={styles.footer}>
       <p>{section === 'api' ? '默认模型用于新对话；已有对话可在输入框中切换模型。'
+        : section === 'subagent' ? '子代理模型只影响子代理，不影响对话模型与 AI 审核。'
         : section === 'review' ? '密钥默认仅保存在此设备。'
           : section === 'budget' ? '出站限制立即生效，覆盖所有任务与本机全部模型请求。'
             : section === 'shortcuts' ? '快捷键保存在本机，更改立即生效。'
@@ -409,6 +465,8 @@ export function ModelSettingsDialog({ current, initialSection, close, report, re
       <Button disabled={busy !== null} onClick={() => requestNavigation({ close: true })}>返回</Button>
       {section === 'api' && <Button variant="primary" disabled={busy !== null || !validApi}
         onClick={() => void saveApi()}>{busy === 'save' ? '保存中…' : '保存为默认'}</Button>}
+      {section === 'subagent' && <Button variant="primary" disabled={busy !== null || !subagentDirty}
+        onClick={() => void saveSubagent()}>{busy === 'save' ? '保存中…' : '保存子代理模型'}</Button>}
       {section === 'review' && <Button variant="primary" disabled={busy !== null}
         onClick={() => void saveReview()}>{busy === 'save' ? '保存中…' : '保存审核设置'}</Button>}
       {section === 'budget' && <Button variant="primary" disabled={busy !== null}

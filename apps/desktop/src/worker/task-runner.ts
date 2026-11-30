@@ -53,6 +53,7 @@ export class TaskRunner {
   private readonly elevationRoutes = new ElevationRouteMemory();
   private activePublishPackage?: PublishPackageView;
   private profile: RuntimeProfile;
+  private subagentProfile?: RuntimeProfile;
   private readonly journal: WorkJournal;
   private readonly verification: VerificationRoundTracker;
   private controlVersion = 0;
@@ -97,7 +98,8 @@ export class TaskRunner {
     private readonly probeExec?: (hostId: string, command: string) => Promise<{ exitCode: number; output: string }>,
     private readonly fileIo?: RemoteFileIo,
     private readonly subagentUpload?: SubagentPushUpload,
-    private readonly subagentResources?: () => SubagentResourceSnapshot
+    private readonly subagentResources?: () => SubagentResourceSnapshot,
+    subagentProfile?: RuntimeProfile
   ) {
     const unobservedConnection = randomUUID();
     this.terminalPool = new ConversationTerminalPool(task.id, terminal, openTerminal, (hostId) => {
@@ -168,12 +170,13 @@ export class TaskRunner {
       abortAgent: () => { this.agent?.abort(); }
     });
     this.profile = profile;
+    this.subagentProfile = subagentProfile;
     this.requestCount = task.requestCount;
     this.budget = new TaskRequestBudget(task.id, signals.budget);
     this.localAgents = new LocalAgentManager({
       taskId: task.id,
       storageDirectory: () => this.storage?.directory,
-      profile: () => this.profile,
+      profile: () => this.subagentProfile ?? this.profile,
       reserve: async (attempt, signal) => {
         const budget = await this.budget.reserve(attempt, signal);
         this.requestCount = Math.max(this.requestCount, budget.totalUsed);
@@ -614,6 +617,11 @@ export class TaskRunner {
       ...profile.reviewer, revision: Math.max(profile.reviewer.revision, (this.profile.reviewer?.revision ?? 0) + 1)
     } : undefined };
   }
+
+  /** Settings-driven subagent model override (v1.5 P10); affects only future
+   * spawns — already-running subagents keep their session model. An absent
+   * profile reverts to inheriting the conversation model. */
+  setSubagentModel(profile?: RuntimeProfile): void { this.subagentProfile = profile; }
 
   isRunning(): boolean { return ['running', 'waiting-review', 'waiting-user', 'recovering'].includes(this.status); }
 

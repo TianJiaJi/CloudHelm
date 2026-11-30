@@ -29,6 +29,7 @@ import { conversationDeletionKeys } from './conversation-deletion-keys.js';
 import { interruptRuntimeStreams, projectRuntimeStop } from './runtime-stop-recovery.js';
 import { TaskIntentStateSchema, isActiveTaskStatus, operationNeedsVerification, retainOperationResolution, type AppEvent, type AppSnapshot, type ClarificationRequest, type ModelChoice, type ModelProfileDraft, type TerminalViewState, type HostDraft, type HostView, type InputRequestView, type LocalScope, type ModelProviderSettings, type OperationView, type ReviewMode, type ReviewSelection, type ResumeReason, type TaskView } from '@cloudhelm/contracts';
 import { mergeTaskFact } from './task-fact-merge.js';
+import { readSubagentModelSelection, resolveSubagentProfile, saveSubagentModelSelection, type SubagentModelSelection } from './subagent-model.js';
 import type { RuntimeHost, RuntimeProfile, RuntimeReviewProfile } from '@cloudhelm/contracts/runtime';
 interface ProfileRecord { provider: string; modelId: string; baseUrl?: string; contextWindow?: number; maxTokens?: number; credentialRevision?: string }
 interface StoredShortcuts { bindings: Record<string, string>; enabled: boolean }
@@ -151,7 +152,8 @@ export class AppState {
       approvals: [...this.approvals.values()], inputs: [...this.inputs.values()], messages: [...this.messages],
       profile: { ...this.profile, hasKey: secretConfigured(this.store, this.modelSecretId(this.profile.provider))
         || secretConfigured(this.store, this.legacyModelSecretId(this.profile)),
-      hasJevKey: secretConfigured(this.store, 'jev-key:vercel-ai-gateway'), reviewer: this.reviewerSettings().selection }
+      hasJevKey: secretConfigured(this.store, 'jev-key:vercel-ai-gateway'), reviewer: this.reviewerSettings().selection,
+      subagentModel: readSubagentModelSelection(this.store) }
     };
   }
 
@@ -423,6 +425,10 @@ export class AppState {
     }
     return this.runtimeProfile({ provider: task.provider, modelId: task.modelId, baseUrl: task.baseUrl });
   }
+
+  saveSubagentModel(selection: SubagentModelSelection | null): void { saveSubagentModelSelection(this.store, (choice) => this.plainRuntimeProfile(choice), selection); }
+  subagentModelSelection(): SubagentModelSelection | undefined { return readSubagentModelSelection(this.store); }
+  subagentRuntimeProfile(current: RuntimeProfile): RuntimeProfile { return resolveSubagentProfile(this.store, (choice) => this.plainRuntimeProfile(choice), current); }
 
   testProfile(draft: ModelProfileDraft): RuntimeProfile {
     const provider = listModelProviders().find((item) => item.id === draft.provider);

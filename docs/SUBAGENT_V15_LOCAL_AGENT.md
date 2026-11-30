@@ -243,7 +243,7 @@ ask_main { question, options?, timeoutMinutes? }   // 默认 10 分钟，上限 
 
 ## 16. 模型配置
 
-子代理模型默认**继承对话模型**；预留独立配置能力（设置页子代理模型段、独立 credentialRevision 绑定），缺省回落继承。deepseek 走 openai-completions function calling 与 pi 工具循环完全兼容（已实测），"须 Anthropic/OpenAI/Gemini"前提不成立。
+子代理模型默认**继承对话模型**；v1.5 P10 已实现独立配置（已完成，非预留）：设置页"子代理模型"段（`model-settings.tsx`）持久化到 `settings` bucket `subagent-model` 键（`apps/desktop/src/main/subagent-model.ts`），记录含 `credentialRevision` 快照——密钥/地址轮换后 drift 显式报错，要求重新保存或清除选择，不静默换计费账户。保存时向所有运行中任务推送 `set-subagent-model`（push 失败按既有策略 pause 全部任务）；只影响未来 spawn，运行中子代理保持原模型。deepseek 走 openai-completions function calling 与 pi 工具循环完全兼容（已实测），"须 Anthropic/OpenAI/Gemini"前提不成立。
 
 ## 17. 观察指标与回滚
 

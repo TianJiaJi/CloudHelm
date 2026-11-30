@@ -215,6 +215,11 @@ export class WorkerServer {
         if (!runner) throw new Error('对话尚未恢复');
         runner.setModel(call.profile); return;
       }
+      case 'set-subagent-model': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('对话尚未恢复');
+        runner.setSubagentModel(call.profile); return;
+      }
       case 'stop-operation': return this.tasks.get(call.taskId)?.stopOperation();
       case 'disconnect':
         this.connectionAttempts.get(call.hostId)?.abort();
@@ -336,7 +341,7 @@ export class WorkerServer {
             } catch { return { failed: true as const }; }
           }, (hostId, command) => this.ssh.execFixed(hostId, command),
           createRemoteFileIo({ taskId: call.task.id, hosts: call.hosts, ssh: this.ssh, privileged: this.privileged }),
-          this.subagentPushUpload(), () => this.subagentResources);
+          this.subagentPushUpload(), () => this.subagentResources, call.subagentProfile);
         this.tasks.set(call.task.id, runner);
         const start = runner.start(call.restored, call.thinkingLevel, call.document, call.initialMessage, call.intent);
         if (call.restored) {

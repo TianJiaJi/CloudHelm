@@ -52,6 +52,7 @@ function setup(task = makeConversation(), running = false) {
     },
     runtimeProfile: vi.fn(() => ({ ...profile })),
     conversationProfile: vi.fn(() => ({ ...profile })),
+    subagentRuntimeProfile: vi.fn(() => ({ ...profile })),
     runtimeReviewerForLiveTask: vi.fn((current: TaskView) => ({ selection: { kind: 'current' as const },
       provider: current.provider ?? '', modelId: current.modelId, revision: 1 })),
     getHost: vi.fn((id: string) => { const host = hosts.find((item) => item.id === id); if (!host) throw new Error('Unknown host'); return host; }),

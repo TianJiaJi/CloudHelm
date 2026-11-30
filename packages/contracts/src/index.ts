@@ -483,7 +483,8 @@ export interface AppSnapshot {
   inputs: InputRequestView[];
   clarifications?: ClarificationRequest[];
   messages: ConversationMessage[];
-  profile: { provider: string; modelId: string; baseUrl?: string; hasKey: boolean; hasJevKey: boolean; reviewer?: ReviewSelection };
+  profile: { provider: string; modelId: string; baseUrl?: string; hasKey: boolean; hasJevKey: boolean; reviewer?: ReviewSelection;
+    subagentModel?: { provider: string; modelId: string; baseUrl?: string } };
 }
 
 export interface ModelProviderView {
@@ -620,6 +621,8 @@ export interface DesktopAPI {
   outboundLimit(): Promise<{ used: number; cap: number | null }>;
   saveOutboundLimit(cap: number | null): Promise<{ used: number; cap: number | null }>;
   availableModels(): Promise<Array<ModelChoice & { name: string; thinkingLevels?: ThinkingLevel[] }>>;
+  /** Save or clear the independent subagent model selection; null inherits the conversation model. */
+  saveSubagentModel(selection: { provider: string; modelId: string; baseUrl?: string } | null): Promise<void>;
   saveReviewSettings(settings: { jevKey?: string; disableJev?: boolean; reviewer?: ReviewSelection }): Promise<void>;
   shortcuts(): Promise<ShortcutSettings>;
   saveShortcuts(settings: ShortcutSettings): Promise<void>;

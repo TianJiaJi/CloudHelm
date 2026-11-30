@@ -43,6 +43,7 @@ export type RuntimeCall =
   | { method: 'request-ai-denial-review'; taskId: string; operationId: string }
   | { method: 'test-model'; profile: RuntimeProfile }
   | { method: 'set-conversation-model'; taskId: string; profile: RuntimeProfile }
+  | { method: 'set-subagent-model'; taskId: string; profile?: RuntimeProfile }
   | { method: 'stop-operation'; taskId: string }
   | { method: 'spawn-subagent'; taskId: string; briefing: string; targetHostId: string; kind: import('./subagent-agent.js').SubagentAgentKind }
   | { method: 'send-subagent'; taskId: string; agentId: string; message: string }
@@ -67,7 +68,7 @@ export type RuntimeCall =
   | { method: 'manual-file-save'; target: ManualSftpTarget; name: string; revision: ManualFileRevision; text: string }
   | { method: 'manual-file-change'; target: ManualSftpTarget; change: { kind: 'mkdir' | 'create' | 'delete'; name: string } | { kind: 'move'; name: string; destination: ManualSftpTarget; destinationName: string } }
   | { method: 'manual-sftp-upload'; target: ManualSftpTarget; paths: string[] }
-  | { method: 'start-task'; intent?: string; document?: import('./message-content.js').MessageDocument; initialMessage?: string; thinkingLevel?: import('./index.js').ThinkingLevel; task: TaskView; hosts: RuntimeHost[]; profile: RuntimeProfile; priorOperations?: OperationView[]; priorInputs?: import('./conversation-input.js').StoredConversationInput[]; sessionDirectory: string; restored?: boolean }
+  | { method: 'start-task'; intent?: string; document?: import('./message-content.js').MessageDocument; initialMessage?: string; thinkingLevel?: import('./index.js').ThinkingLevel; task: TaskView; hosts: RuntimeHost[]; profile: RuntimeProfile; subagentProfile?: RuntimeProfile; priorOperations?: OperationView[]; priorInputs?: import('./conversation-input.js').StoredConversationInput[]; sessionDirectory: string; restored?: boolean }
   | { method: 'authorize-task'; taskId: string; hosts: RuntimeHost[]; localScopes: LocalScope[]; prepared?: PreparedContext & { text: string } }
   | { method: 'cancel-queued-input'; taskId: string; inputId: string }
   | { method: 'task-message'; queueMode?: import('./conversation-input.js').ConversationInputKind; intent?: string; taskId: string; text: string; preparedRevision?: string; document?: import('./message-content.js').MessageDocument }

@@ -216,6 +216,7 @@ const api: DesktopAPI = {
   testHostConnection: async (input) => { calls.push({ kind: 'test-host', input }); return { status: 'success', latencyMs: 42, hostKey: 'unknown' }; },
   saveModelProfile: async (profile) => { calls.push({ kind: 'profile', profile }); },
   saveReviewSettings: async (settings) => { calls.push({ kind: 'review-settings', settings }); },
+  saveSubagentModel: async (selection) => { calls.push({ kind: 'subagent-model', selection }); },
   appVersion: async () => '0.1.0-smoke',
   shortcuts: async () => structuredClone(shortcutSettings),
   saveShortcuts: async (settings) => { calls.push({ kind: 'shortcuts', settings }); shortcutSettings.bindings = structuredClone(settings.bindings); shortcutSettings.enabled = settings.enabled; },

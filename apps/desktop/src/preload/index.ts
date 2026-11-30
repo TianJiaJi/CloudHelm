@@ -69,6 +69,7 @@ const api: DesktopAPI = {
   outboundLimit: () => invoke('outbound-limit'),
   saveOutboundLimit: (cap) => invoke('save-outbound-limit', cap),
   availableModels: () => invoke('available-models'),
+  saveSubagentModel: (selection) => invoke('save-subagent-model', selection),
   saveReviewSettings: (settings) => invoke('save-review-settings', settings),
   shortcuts: () => invoke('shortcuts'),
   saveShortcuts: (settings) => invoke('save-shortcuts', settings),
