@@ -1,5 +1,5 @@
-import { useUi, type WorkspaceTab } from './store.js';
-import { isDockedPageTab, isWorkspacePageTab, workspaceTabLabel } from './workspace-selection.js';
+import { isDockedPageTab, isWorkspacePageTab, useUi, type WorkspaceTab } from './store.js';
+import { workspaceTabLabel } from './workspace-selection.js';
 import { Icon } from './ui-helpers.js';
 import styles from './remote-file-editor.module.css';
 

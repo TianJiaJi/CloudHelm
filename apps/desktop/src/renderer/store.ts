@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import { forgetConversationDrafts } from './reference-drafts.js';
 import { subagentRecordIsLive } from './subagent-live.js';
-import { isDockedPageTab } from './workspace-selection.js';
 import type { AppEvent, AppSnapshot, ManualFileView, ModelChoice, TaskView, TerminalViewState } from '@cloudhelm/contracts';
 
 export interface TerminalTab extends TerminalViewState { buffer: string; offset: number }
@@ -15,6 +14,21 @@ export type WorkspaceTab = { id: string; kind: 'terminal'; terminalId: string; h
   /** Side conversation parked in a temporary window; `conversationId` stays
    * null until the first message creates the conversation. */
   | { id: string; kind: 'side-chat'; conversationId: string | null; hostId: string | null };
+
+/** Tabs of the workspace page strip: everything but terminals. */
+export type WorkspacePageTab = Exclude<WorkspaceTab, { kind: 'terminal' }>;
+/** Pages docked into the auxiliary area (agent layout) or the middle page slot
+ * (SSH layout): files, report, subagent monitor, side chat. File editors keep
+ * their own editor slot. */
+export type DockedPageTab = Extract<WorkspaceTab, { kind: 'files' | 'report' | 'subagents' | 'side-chat' }>;
+
+export function isWorkspacePageTab(tab: WorkspaceTab): tab is WorkspacePageTab {
+  return tab.kind !== 'terminal';
+}
+
+export function isDockedPageTab(tab: WorkspaceTab): tab is DockedPageTab {
+  return tab.kind === 'files' || tab.kind === 'report' || tab.kind === 'subagents' || tab.kind === 'side-chat';
+}
 
 /** Tabs of the subagent monitor are managed by the projection itself. */
 export const AUX_SUBAGENTS_TAB_ID = 'aux-subagents';

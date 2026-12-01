@@ -1,6 +1,6 @@
-import { useUi } from './store.js';
+import { isDockedPageTab, useUi } from './store.js';
 import { DockedSurface } from './workspace-dock.js';
-import { drawerTab, isDockedPageTab } from './workspace-selection.js';
+import { drawerTab } from './workspace-selection.js';
 import { TerminalView } from './terminal-view.js';
 import { ReportPage } from './workspace-pages.js';
 import { FilesPage } from './files-page.js';

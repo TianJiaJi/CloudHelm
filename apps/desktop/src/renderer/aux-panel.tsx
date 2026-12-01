@@ -1,7 +1,7 @@
-import { useUi, type WorkspaceTab } from './store.js';
+import { isDockedPageTab, useUi, type WorkspaceTab } from './store.js';
 import { WorkspaceSlot } from './workspace-dock.js';
 import { AgentPageTabs } from './agent-page-tabs.js';
-import { isDockedPageTab, workspaceTabLabel } from './workspace-selection.js';
+import { workspaceTabLabel } from './workspace-selection.js';
 import styles from './aux-panel.module.css';
 
 /** Right-hand auxiliary panel of the agent layout: a temporary window area
