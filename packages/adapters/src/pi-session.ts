@@ -20,6 +20,7 @@ import { createAgentSession, createEventBus, DefaultResourceLoader, SettingsMana
 import type { ConversationSession, SessionOptions, SessionProfile } from '@cloudhelm/core';
 import { openSessionStorage } from './pi-session-storage.js';
 import { installSessionModel, isolatedModelRuntime, resolveSessionModel } from './pi-session-model.js';
+import { disposeWithExtensionShutdown, startHeadlessExtensions } from './pi-extension-lifecycle.js';
 import { subagentMcpExtension } from './pi-subagent-resources.js';
 import { description, guidelines } from './pi-extensions/ask-user/prompts.js';
 import { assertUnchangedToolArguments, toPiTool } from './pi-tool-validation.js';
@@ -91,6 +92,10 @@ export async function createConversationSession(options: SessionOptions): Promis
       tools: queryPolicy.activeNames().map((name) => `+${name}`),
       customTools: options.tools.map(toPiTool) });
     if (modelFallbackMessage) { session.dispose(); throw new Error(modelFallbackMessage); }
+    // Extension events (session_start → direct MCP connect + mcp__ tool
+    // registration) only flow after bindExtensions(); without it the MCP
+    // extension stays inert even though its factory loaded.
+    await startHeadlessExtensions(session);
     const adapter = new PiConversationSession(session, options, queryPolicy, cleanupDirectory, async (profile) => {
       const { model } = await installSessionModel(runtime, profile);
       configureWindow(model);
@@ -492,8 +497,11 @@ class PiConversationSession implements ConversationSession {
       this.invalidateCompaction();
       this.reasoningStream.clear();
       this.textStream.clear();
-      this.session.dispose();
-    } finally { void this.cleanupDirectory(); }
+    } finally {
+      // session_shutdown first lets extensions close their resources (MCP
+      // server child processes) before the session and its directory go away.
+      void disposeWithExtensionShutdown(this.session).finally(() => { void this.cleanupDirectory(); });
+    }
   }
 
   project(ending?: { message: object; streamId?: string }): void {

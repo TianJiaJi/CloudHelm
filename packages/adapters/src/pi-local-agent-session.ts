@@ -8,6 +8,7 @@ import { createAgentSession, DefaultResourceLoader, SettingsManager, SessionMana
 import { conversationOutputTokens } from './model-capacity.js';
 import { meterModelRequest, type ReserveModelAttempt } from './model-request-meter.js';
 import { isolatedModelRuntime, resolveSessionModel } from './pi-session-model.js';
+import { disposeWithExtensionShutdown, startHeadlessExtensions } from './pi-extension-lifecycle.js';
 import { materializeSubagentSkills, subagentMcpExtension } from './pi-subagent-resources.js';
 import { toPiTool } from './pi-tool-validation.js';
 
@@ -144,6 +145,9 @@ export async function createLocalAgentSession(options: LocalAgentSessionOptions)
     sessionManager: manager, resourceLoader: loader, noTools: 'builtin', tools: [...SUBAGENT_BUILTIN_TOOLS],
     customTools: options.tools.map(toPiTool) });
   if (modelFallbackMessage) { session.dispose(); throw new Error(modelFallbackMessage); }
+  // Extension events (session_start → MCP connect + mcp__ tool registration)
+  // only flow after bindExtensions(); without it the MCP extension stays inert.
+  await startHeadlessExtensions(session);
   return new PiLocalAgentSession(session, options, artifactsDirectory);
 }
 
@@ -212,7 +216,7 @@ class PiLocalAgentSession implements LocalAgentSession {
 
   async abort(): Promise<void> { await this.session.abort(); }
 
-  dispose(): void { this.session.dispose(); }
+  dispose(): void { void disposeWithExtensionShutdown(this.session); }
 
   private action(toolName: string, args: unknown, isError: undefined, durationMs: undefined, phase: 'start'): LocalAgentAction;
   private action(toolName: string, args: unknown, isError?: boolean, durationMs?: number, phase?: 'end'): LocalAgentAction;
