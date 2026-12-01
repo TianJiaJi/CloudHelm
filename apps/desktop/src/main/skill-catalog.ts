@@ -6,6 +6,12 @@ import changeSafety from '../../resources/skills/change-safety/SKILL.md?raw';
 import incidentDiscipline from '../../resources/skills/incident-discipline/SKILL.md?raw';
 import delegationPlaybook from '../../resources/skills/delegation-playbook/SKILL.md?raw';
 import toolCombination from '../../resources/skills/tool-combination/SKILL.md?raw';
+import hostHealthCheck from '../../resources/skills/host-health-check/SKILL.md?raw';
+import dockerTroubleshooting from '../../resources/skills/docker-troubleshooting/SKILL.md?raw';
+import serviceDeployment from '../../resources/skills/service-deployment/SKILL.md?raw';
+import networkHttpsDiagnosis from '../../resources/skills/network-https-diagnosis/SKILL.md?raw';
+import serverSecurityReview from '../../resources/skills/server-security-review/SKILL.md?raw';
+import evidenceDrivenDebugging from '../../resources/skills/evidence-driven-debugging/SKILL.md?raw';
 
 const MAX_SKILLS = 16;
 const ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
@@ -66,6 +72,12 @@ export function createBundledSkillCatalog() {
     { id: 'change-safety', version: 1, text: changeSafety },
     { id: 'incident-discipline', version: 1, text: incidentDiscipline },
     { id: 'delegation-playbook', version: 1, text: delegationPlaybook },
-    { id: 'tool-combination', version: 1, text: toolCombination }
+    { id: 'tool-combination', version: 1, text: toolCombination },
+    { id: 'host-health-check', version: 1, text: hostHealthCheck },
+    { id: 'docker-troubleshooting', version: 1, text: dockerTroubleshooting },
+    { id: 'service-deployment', version: 1, text: serviceDeployment },
+    { id: 'network-https-diagnosis', version: 1, text: networkHttpsDiagnosis },
+    { id: 'server-security-review', version: 1, text: serverSecurityReview },
+    { id: 'evidence-driven-debugging', version: 1, text: evidenceDrivenDebugging }
   ]);
 }

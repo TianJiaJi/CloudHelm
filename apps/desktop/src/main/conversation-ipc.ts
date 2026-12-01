@@ -1,3 +1,4 @@
+import { McpSettingsAuthority, validateMcpSelection } from './mcp-settings.js';
 import { registerStructuredMessageIpc } from './structured-message-ipc.js';
 import { extendRequestBudget } from './extend-request-budget.js';
 import { ExtendRequestBudgetSchema } from '@cloudhelm/contracts';
@@ -97,7 +98,9 @@ export function registerConversationIpc({ store, references, sessionRoot, cleanu
     let persisted = false;
     try {
       assertPrepared?.(scopes);
-      const task = state.createTask(input.message, input.hostId ? [input.hostId] : [], profile.modelId, scopes);
+      const mcpIds = input.mcpConnectorIds === undefined ? undefined : validateMcpSelection(input.mcpConnectorIds,
+        store ? new McpSettingsAuthority(store).snapshotServers() : []);
+      const task = state.createTask(input.message, input.hostId ? [input.hostId] : [], profile.modelId, scopes, mcpIds);
       persisted = true;
       return await lifecycle.use(task.id, async () => {
         onCreated?.(task.id);

@@ -42,6 +42,7 @@ const api: DesktopAPI = {
   changeManualFile: (input) => invoke('change-manual-file', input),
   stopSubagent: (taskId, id) => invoke('stop-subagent', taskId, id),
   answerSubagent: (taskId, agentId, answer) => invoke('answer-subagent', taskId, agentId, answer),
+  previewSkillFile: (name, bytes) => invoke('preview-skill-file', name, bytes),
   pickSkillImport: (kind) => invoke('pick-skill-import', kind),
   readSkillCandidates: (scanId, names) => invoke('read-skill-candidates', scanId, names),
   cancelSkillImport: (scanId) => invoke('cancel-skill-import', scanId),

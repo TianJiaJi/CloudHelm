@@ -167,7 +167,7 @@ function registerIpc(): void {
       throw error;
     }
   });
-  registerMcpSettingsIpc(store, () => { void pushSubagentResources(); });
+  registerMcpSettingsIpc(store, () => { void pushSubagentResources(); }, (event) => debugDiagnostics.write(event));
   registerAgentMcpSettingsIpc(store, () => { void pushSubagentResources(); });
   // v1.5 P10: settings-driven subagent model. Saving persists the selection
   // with its own credentialRevision snapshot, then pushes the resolved

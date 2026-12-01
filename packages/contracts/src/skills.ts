@@ -4,12 +4,13 @@ export interface SkillSelection {
   version: number;
   digest: string;
 }
-export interface SkillView extends SkillSelection {
+export interface SkillInvocation { userInvocable?: boolean; disableModelInvocation?: boolean }
+export interface SkillView extends SkillSelection, SkillInvocation {
   description: string;
   enabled: boolean;
   source?: 'agent' | 'local';
 }
-export interface SkillDraftInput { id: string; description: string; body: string; files?: SkillFile[] }
+export interface SkillDraftInput extends SkillInvocation { id: string; description: string; body: string; files?: SkillFile[] }
 export interface SkillDraftView extends SkillDraftInput {
   taskId: string;
   digest: string;

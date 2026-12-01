@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import type { SubagentActionEvent, SubagentAgentRecord, SubagentAgentStatus, SubagentArtifactPushResult, SubagentReceipt } from '@cloudhelm/contracts';
+import { useUi } from './store.js';
 import { capture, Icon, type IconName } from './ui-helpers.js';
+import { subagentRecordIsLive } from './subagent-live.js';
 import panelStyles from './agent-panel.module.css';
 import styles from './subagent-agent-card.module.css';
 
 /** Mirrored subagent agents and actions are projections only: the ledger
  * decides liveness, the kill gate and pending questions; this card never
  * invents state. */
-const LIVE_STATUSES = new Set<SubagentAgentStatus>(['running', 'needs_input', 'idle']);
+export { subagentRecordIsLive };
 const STATUS_LABEL: Record<SubagentAgentStatus, string> = {
   running: '运行中', needs_input: '等待回答', idle: '空闲待收',
   done: '已完成', failed: '失败', recycled: '已回收', killed: '已终止', interrupted: '已中断'
@@ -40,7 +42,6 @@ function pushLabel(push: SubagentArtifactPushResult | undefined): string {
 
 /** True while the ledger still counts the agent as live: live cards stay
  * pinned at the conversation tail instead of a historical turn. */
-export const subagentRecordIsLive = (record: SubagentAgentRecord): boolean => LIVE_STATUSES.has(record.status);
 
 /** Tail projection below the transcript turns. Records are pre-filtered by
  * the transcript (live agents plus settled records without a matching turn),
@@ -53,12 +54,12 @@ export function SubagentAgentCards({ records, actions, report }: {
     <SubagentAgentCard key={record.agentId} record={record} actions={actions[record.agentId] ?? []} report={report} />)}</>;
 }
 
-export function SubagentAgentCard({ record, actions, report }: {
-  record: SubagentAgentRecord; actions: SubagentActionEvent[]; report(error: string): void;
+export function SubagentAgentCard({ record, actions, report, defaultOpen }: {
+  record: SubagentAgentRecord; actions: SubagentActionEvent[]; report(error: string): void; defaultOpen?: boolean;
 }): React.JSX.Element {
-  const live = LIVE_STATUSES.has(record.status);
+  const live = subagentRecordIsLive(record);
   const [userOpen, setUserOpen] = useState<boolean | undefined>(undefined);
-  const open = userOpen ?? record.status === 'needs_input';
+  const open = userOpen ?? (defaultOpen || record.status === 'needs_input');
   const [now, setNow] = useState(() => Date.now());
   const [confirming, setConfirming] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -89,6 +90,8 @@ export function SubagentAgentCard({ record, actions, report }: {
       <span title={record.briefing}>{KIND_LABEL[record.kind]}子代理</span>
       <small>{STATUS_LABEL[record.status]}</small>
       <span className={styles.elapsed}>{elapsed}</span>
+      {live && <button type="button" className={styles.sideOpen} title="在侧栏查看" aria-label="在侧栏查看"
+        onClick={(event) => { event.stopPropagation(); useUi.getState().openAuxSubagents(); }}><Icon name="expand" size={11} /></button>}
       {live && (confirming
         ? <span className={styles.killConfirm} role="alertdialog" aria-label="确认终止子代理"
             onClick={(event) => event.stopPropagation()}>

@@ -12,7 +12,10 @@
 
 import { validateKnowledgeDraft, type KnowledgeDraft } from './skill-draft.js';
 
+interface McpToolApproval { name: string; digest: string }
+
 export interface SubagentMcpStdioServer {
+  toolApprovals?: McpToolApproval[];
   id: string;
   label: string;
   kind: 'stdio';
@@ -23,6 +26,7 @@ export interface SubagentMcpStdioServer {
 }
 
 export interface SubagentMcpHttpServer {
+  toolApprovals?: McpToolApproval[];
   id: string;
   label: string;
   kind: 'http';
@@ -42,7 +46,7 @@ export interface SubagentResourceSnapshot {
 /** Mirrors the MCP settings connector cap. */
 export const SUBAGENT_MCP_SERVERS_MAX = 12;
 /** Bundled catalog plus the published personal-skill library cap. */
-export const SUBAGENT_SKILLS_MAX = 50;
+export const SUBAGENT_SKILLS_MAX = 64;
 export const SUBAGENT_MCP_LABEL_MAX = 64;
 export const SUBAGENT_MCP_COMMAND_MAX = 512;
 export const SUBAGENT_MCP_ARGS_MAX = 64;
@@ -147,11 +151,13 @@ export function validateSubagentMcpServer(value: unknown): SubagentMcpServer {
   if (!server || typeof server !== 'object' || Array.isArray(server)) throw new Error('MCP 服务器必须是对象');
   if (typeof server.id !== 'string' || !MCP_ID_PATTERN.test(server.id)) throw new Error('MCP 服务器 id 无效');
   const name = label(server.label);
+  const toolApprovals = validateToolApprovals(server.toolApprovals);
+  const approval = toolApprovals ? { toolApprovals } : {};
   if (server.kind === 'stdio') {
-    exactFields(server, ['id', 'label', 'kind', 'command', 'args', 'env', 'cwd'], 'MCP 服务器');
+    exactFields(server, ['id', 'label', 'kind', 'command', 'args', 'env', 'cwd', 'toolApprovals'], 'MCP 服务器');
     const command = valueString(server.command, 'MCP command 无效', SUBAGENT_MCP_COMMAND_MAX);
     if (CONTROL_CHARS.test(command)) throw new Error('MCP command 无效');
-    const result: SubagentMcpStdioServer = { id: server.id, label: name, kind: 'stdio', command };
+    const result: SubagentMcpStdioServer = { id: server.id, label: name, kind: 'stdio', command, ...approval };
     if (server.args !== undefined) {
       if (!Array.isArray(server.args) || !server.args.length || server.args.length > SUBAGENT_MCP_ARGS_MAX
         || server.args.some((arg) => typeof arg !== 'string' || !arg.length || arg.length > SUBAGENT_MCP_ARG_MAX
@@ -169,12 +175,12 @@ export function validateSubagentMcpServer(value: unknown): SubagentMcpServer {
     return result;
   }
   if (server.kind === 'http') {
-    exactFields(server, ['id', 'label', 'kind', 'url', 'headers'], 'MCP 服务器');
+    exactFields(server, ['id', 'label', 'kind', 'url', 'headers', 'toolApprovals'], 'MCP 服务器');
     const rawUrl = server.url;
     if (typeof rawUrl !== 'string' || !rawUrl.length || rawUrl.length > SUBAGENT_MCP_URL_MAX
       || CONTROL_CHARS.test(rawUrl)) throw new Error('MCP 服务器地址无效');
     const url = parseMcpHttpUrl(rawUrl);
-    const result: SubagentMcpHttpServer = { id: server.id, label: name, kind: 'http', url: url.href };
+    const result: SubagentMcpHttpServer = { id: server.id, label: name, kind: 'http', url: url.href, ...approval };
     if (server.headers !== undefined) {
       const headers = recordMap(server.headers, (name) => {
         if (typeof name !== 'string' || !HEADER_NAME.test(name)) throw new Error('MCP 自定义请求头无效');
@@ -185,6 +191,19 @@ export function validateSubagentMcpServer(value: unknown): SubagentMcpServer {
     return result;
   }
   throw new Error('MCP 服务器类型无效');
+}
+
+function validateToolApprovals(value: unknown): McpToolApproval[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 64) fail('MCP 工具批准列表无效');
+  const names = new Set<string>();
+  return value.map((entry) => {
+    const { name, digest } = object(entry, 'MCP 工具批准');
+    if (typeof name !== 'string' || !/^[\w.-]{1,128}$/u.test(name) || names.has(name)
+      || typeof digest !== 'string' || !/^[\da-f]{64}$/u.test(digest)) fail('MCP 工具批准无效');
+    names.add(name);
+    return { name, digest };
+  });
 }
 
 function assertMcpServer(value: unknown): SubagentMcpServer {
@@ -218,7 +237,7 @@ export function validateSubagentResources(value: unknown): SubagentResourceSnaps
   const seenSkill = new Set<string>();
   const validatedSkills = skills.map((skill) => {
     const document = object(skill, '技能文档');
-    exactFields(document, ['id', 'description', 'body', 'files'], '技能文档');
+    exactFields(document, ['id', 'description', 'body', 'files', 'userInvocable', 'disableModelInvocation'], '技能文档');
     const validated = validateKnowledgeDraft(document);
     if (seenSkill.has(validated.id)) fail('技能 id 重复');
     seenSkill.add(validated.id);

@@ -225,6 +225,7 @@ export function App(): React.JSX.Element {
     return [
       { id: 'open', label: '打开对话', icon: 'chat', run: () => navigate(() => useUi.getState().selectConversation(item.id)) },
       { id: 'report', label: '查看完整报告', icon: 'expand', run: () => navigate(() => useUi.getState().openReport(item.id)) },
+      { id: 'side-chat', label: '在旁路窗口打开', icon: 'chat', run: () => navigate(() => useUi.getState().openSideChat(item.id)) },
       { id: 'd1', separator: true },
       ...copyEntries('复制对话文本', conversationText(item)),
       { id: 'd2', separator: true },

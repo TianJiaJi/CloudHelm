@@ -21,23 +21,27 @@ import composerStyles from './agent-composer.module.css';
 
 type ModelOption = ModelChoice & { name: string; thinkingLevels?: import('@cloudhelm/contracts').ThinkingLevel[] };
 type LocalAttachment = { token: string; scope: LocalScope };
-const composerDrafts = new Map<string, { attachments: LocalAttachment[]; skills: SkillView[]; queueMode?: 'steer' | 'followUp' }>();
+const composerDrafts = new Map<string, { attachments: LocalAttachment[]; skills: SkillView[]; mcpIds?: string[]; queueMode?: 'steer' | 'followUp' }>();
 useUi.subscribe((state, previous) => {
   if (!state.snapshot || state.snapshot === previous.snapshot) return;
   const live = new Set(state.snapshot.conversations.map((task) => task.id));
   for (const task of previous.snapshot?.conversations ?? []) if (!live.has(task.id)) composerDrafts.delete(task.id);
 });
 
-/** Reading surface and composer shared by the SSH rail and the Agent view. */
-export function StreamArea({ snapshot, host, conversation, report, openInput, hiddenInputs, visible }: {
+/** Reading surface and composer shared by the SSH rail, the Agent view and
+ * the side-chat window. `draftKey` isolates a second composer for the same
+ * host or conversation; `onConversationCreated` parks a freshly created
+ * conversation in its window instead of stealing the main chat selection. */
+export function StreamArea({ snapshot, host, conversation, report, openInput, hiddenInputs, visible, draftKey: draftKeyProp, onConversationCreated }: {
   snapshot: AppSnapshot; host?: HostView; conversation?: TaskView;
   report(error: string): void; openInput(id: string): void; hiddenInputs: string[]; visible: boolean;
+  draftKey?: string; onConversationCreated?(conversationId: string): void;
 }): React.JSX.Element {
   const [models, setModels] = useState<ModelOption[]>([]);
   const scroll = useRef<HTMLDivElement>(null);
   const scrollPinned = useRef(true);
   const positions = useRef(new Map<string, number>());
-  const viewKey = conversation?.id ?? `draft:${host?.id ?? 'chat'}`;
+  const viewKey = conversation?.id ?? draftKeyProp ?? `draft:${host?.id ?? 'chat'}`;
   const latestReport = useRef(report);
   latestReport.current = report;
   const [awayFromLatest, setAwayFromLatest] = useState(false);
@@ -129,14 +133,14 @@ export function StreamArea({ snapshot, host, conversation, report, openInput, hi
     </div>
     {conversation && <ConversationActionsDock key={conversation.id} snapshot={snapshot} host={host} conversation={conversation} running={running}
       report={report} hiddenInputs={hiddenInputs} openInput={openInput} />}
-    <Composer key={`composer:${conversation?.id ?? `draft:${host?.id ?? 'chat'}`}`} execution={execution} hostId={host?.id ?? null} conversation={conversation} host={host} compaction={conversation ? snapshot.contextCompaction?.[conversation.id] : undefined} usage={conversation ? snapshot.contextUsage?.[conversation.id] : undefined} profile={snapshot.profile} models={models} report={report} />
+    <Composer key={`composer:${viewKey}`} draftKey={viewKey} onConversationCreated={onConversationCreated} execution={execution} hostId={host?.id ?? null} conversation={conversation} host={host} compaction={conversation ? snapshot.contextCompaction?.[conversation.id] : undefined} usage={conversation ? snapshot.contextUsage?.[conversation.id] : undefined} profile={snapshot.profile} models={models} report={report} />
   </>;
 }
 
-function Composer({ execution, hostId, host, usage, compaction, conversation, profile, models, report }: {
+function Composer({ execution, hostId, host, usage, compaction, conversation, profile, models, report, draftKey, onConversationCreated }: {
   execution?: import('@cloudhelm/contracts').ExecutionView; hostId: string | null; host?: HostView; compaction?: 'running' | 'complete' | 'failed'; usage?: import('@cloudhelm/contracts').ContextUsageView; conversation?: TaskView; profile: AppSnapshot['profile']; models: ModelOption[]; report(error: string): void;
+  draftKey: string; onConversationCreated?(conversationId: string): void;
 }): React.JSX.Element {
-  const draftKey = conversation?.id ?? `draft:${hostId ?? 'chat'}`;
   const draftState = useMessageDrafts((state) => state.drafts[draftKey]);
   const parts = draftState?.parts;
   const locked = !!draftState?.locked;
@@ -147,6 +151,7 @@ function Composer({ execution, hostId, host, usage, compaction, conversation, pr
   const [attachments, setAttachments] = useState<LocalAttachment[]>(() => composerDrafts.get(draftKey)?.attachments ?? []);
   const [queueMode, setQueueMode] = useState<'steer' | 'followUp'>(() => composerDrafts.get(draftKey)?.queueMode ?? 'steer');
   const [skills, setSkills] = useState<SkillView[]>(() => composerDrafts.get(draftKey)?.skills ?? []);
+  const [mcpIds, setMcpIds] = useState<string[] | undefined>(() => composerDrafts.get(draftKey)?.mcpIds);
   const queuing = execution?.model === 'running';
   const needsSeparateTurn = skills.length > 0;
   const canSend = hasContent && (!needsSeparateTurn || (!queuing && parts?.some((part) => part.type === 'text' && part.text.trim())));
@@ -171,7 +176,7 @@ function Composer({ execution, hostId, host, usage, compaction, conversation, pr
   const waiting = conversation?.status === 'waiting-user';
   const legacy = !!conversation && (!conversation.session || conversation.hostIds.length > 1);
   const pendingModel = conversation?.status === 'running' && currentRequest && (currentRequest.model.provider !== model.provider || currentRequest.model.modelId !== model.modelId);
-  useEffect(() => { composerDrafts.set(draftKey, { attachments, skills, queueMode }); }, [draftKey, attachments, skills, queueMode]);
+  useEffect(() => { composerDrafts.set(draftKey, { attachments, skills, mcpIds, queueMode }); }, [draftKey, attachments, skills, mcpIds, queueMode]);
   useEffect(() => { if (!conversation) setModel({ provider: profile.provider, modelId: profile.modelId }); }, [conversation, profile.provider, profile.modelId]);
   async function attach(kind: LocalScope['kind']): Promise<void> {
     await capture(async () => { const selected = await window.cloudhelm.selectLocalPath(kind); if (selected) setAttachments((items) => [...items, selected]); }, report);
@@ -192,15 +197,21 @@ function Composer({ execution, hostId, host, usage, compaction, conversation, pr
     const { parts, epoch, request: previousRequest } = draftFor(draftKey);
     const deliveryMode = queuing ? queueMode : undefined;
     const skillRefs = skills.map(({ id, version, digest }) => ({ id, version, digest }));
-    const revision = JSON.stringify([parts, model, draftLevel, attachments, deliveryMode, skillRefs]);
+    const revision = JSON.stringify([parts, model, draftLevel, attachments, deliveryMode, skillRefs, mcpIds]);
     const request = previousRequest?.revision === revision ? previousRequest : { id: crypto.randomUUID(), revision };
     useMessageDrafts.getState().set(draftKey, { locked: true, request, compressing: false, compressingReference: undefined, preparationContext: undefined });
     try {
       const draftId = await holdDraftReferences(draftKey, { conversationId: conversation?.id, hostId }, parts, true);
       const result = await window.cloudhelm.sendStructured({ draftId, document: { requestId: request.id, parts, ...(skillRefs.length && { skills: skillRefs }) },
         conversationId: conversation?.id, hostId, model, thinkingLevel: levels.length ? draftLevel : undefined,
-        localSelectionTokens: attachments.map((item) => item.token), queueMode: deliveryMode });
+        localSelectionTokens: attachments.map((item) => item.token), queueMode: deliveryMode,
+        ...(!conversation && mcpIds !== undefined ? { mcpConnectorIds: mcpIds } : {}) });
       useMessageDrafts.getState().clear(draftKey); composerDrafts.delete(draftKey); setAttachments([]); setSkills([]);
+      if (onConversationCreated) {
+        if (!conversation) onConversationCreated(result.conversationId);
+        useUi.getState().setSnapshot(await window.cloudhelm.snapshot());
+        return;
+      }
       const current = useUi.getState();
       if ((current.selectedConversationId ?? `draft:${current.activeHostId ?? 'chat'}`) === draftKey) {
         current.setSnapshot(await window.cloudhelm.snapshot());
@@ -226,6 +237,10 @@ function Composer({ execution, hostId, host, usage, compaction, conversation, pr
       {!!skills.length && <div className={composerStyles.attachments} aria-label="本条消息的技能">{skills.map(({ id, description }) => <span key={id} title={description}>
         <Icon name="file" size={12} />{id}<button type="button" aria-label={`移除技能 ${id}`} disabled={busy || locked}
           onClick={() => setSkills((items) => items.filter((skill) => skill.id !== id))}><Icon name="close" size={11} /></button></span>)}</div>}
+      {!conversation && mcpIds !== undefined && <div className={composerStyles.attachments} aria-label="新对话 MCP 范围"><span>
+        <Icon name="server" size={12} />{mcpIds.length ? `手动选择 ${mcpIds.length} 个 MCP` : '不加载 MCP'}
+        <button type="button" aria-label="恢复自动加载 MCP" disabled={busy || locked} onClick={() => setMcpIds(undefined)}><Icon name="close" size={11} /></button>
+      </span></div>}
       {needsSeparateTurn && !canSend && <p className={styles.note}>{queuing ? '带扩展的消息请在当前轮结束后发送。' : '请描述要完成的任务。'}</p>}
       {queuing && <div className={composerStyles.delivery} role="group" aria-label="消息投递方式">
         {([['steer', '补充本轮', '在后端允许的时机投递，不会中断命令'], ['followUp', '排到下一轮', '当前轮结束后再投递']] as const).map(([mode, label, hint]) =>
@@ -236,6 +251,7 @@ function Composer({ execution, hostId, host, usage, compaction, conversation, pr
       {(preparing || locked) && !draftState?.discarding && <p className={styles.note} role="status">{(compressing || draftState?.compressing) ? '正在压缩超出上下文容量的内容…' : '正在准备发送…'} {draftState?.summaryRequests && `摘要请求 ${draftState.summaryRequests.used}/${draftState.summaryRequests.limit} `}<button type="button" onClick={() => { const id = draftFor(draftKey).request?.id; if (id) void capture(() => window.cloudhelm.cancelMessage(id), report); }}>取消发送</button></p>}
       <div className={composerStyles.composerTools}>
         <ComposerAddMenu disabled={legacy || waiting || busy || locked} skillsAllowed={!queuing} selected={skills} attach={attach}
+          mcpIds={conversation ? conversation.mcpConnectorIds : mcpIds} chooseMcp={conversation ? undefined : setMcpIds}
           addSkill={(skill) => setSkills((items) => items.length >= 2 || items.some(({ id }) => id === skill.id) ? items : [...items, skill])} />
         <PermissionPicker host={host} conversation={conversation} legacy={legacy} report={report} />
         <div className={composerStyles.modelControls}>

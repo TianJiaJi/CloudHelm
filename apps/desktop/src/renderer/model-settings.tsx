@@ -13,6 +13,11 @@ import styles from './model-settings.module.css';
 
 type Profile = AppSnapshot['profile'];
 type Section = 'api' | 'subscription' | 'subagent' | 'review' | 'budget' | 'shortcuts' | 'appearance' | 'debug' | 'skills' | 'mcp';
+const modelTabs = [{ id: 'api', label: 'API Key', icon: 'key' }, { id: 'subscription', label: '模型订阅 · 未开放', icon: 'subscription' }] as const;
+const softwareTabs = [{ id: 'appearance', label: '外观', icon: 'theme' }, { id: 'subagent', label: '子代理模型', icon: 'shield' },
+  { id: 'review', label: 'AI 审核', icon: 'shield' }, { id: 'budget', label: '出站限制', icon: 'gauge' },
+  { id: 'shortcuts', label: '快捷键', icon: 'keyboard' }] as const;
+
 type Destination = { section: Section } | { providerId: string } | { close: true } | { externalAction(): void };
 type NavigationGuard = (next: () => void) => void;
 type Feedback = { kind: 'success' | 'error'; text: string } | null;
@@ -262,24 +267,32 @@ export function ModelSettingsDialog({ current, initialSection, close, report, re
     finally { setBusy(null); }
   }
 
+  const inModels = modelTabs.some(({ id }) => id === section);
+  const inSoftware = softwareTabs.some(({ id }) => id === section);
+  const primary = inModels ? 'model' : inSoftware ? 'software' : section;
+  const secondary = inModels ? modelTabs : inSoftware ? softwareTabs : [];
+  const heading = inModels ? '模型设置' : inSoftware ? '软件设置' : section === 'debug' ? '开发调试' : '扩展设置';
+
   return <section className={styles.page} aria-label="设置" aria-busy={busy !== null}>
     <header className={styles.header}>
-      <div><p className={styles.eyebrow}>偏好设置</p><h1>{section === 'skills' || section === 'mcp' ? '扩展设置' : '模型设置'}</h1></div>
+      <div><p className={styles.eyebrow}>偏好设置</p><h1>{heading}</h1></div>
       <Button disabled={busy !== null} onClick={() => requestNavigation({ close: true })}>
         <span aria-hidden="true">←</span> 返回终端
       </Button>
     </header>
-    <nav className={styles.sections} role="tablist" aria-label="模型接入方式">
-      {([{ id: 'api', label: 'API Key', icon: 'key' }, { id: 'subscription', label: '模型订阅 · 未开放', icon: 'subscription' },
-        { id: 'subagent', label: '子代理模型', icon: 'shield' },
-        { id: 'review', label: 'AI 审核', icon: 'shield' }, { id: 'budget', label: '出站限制', icon: 'gauge' },
-        { id: 'shortcuts', label: '快捷键', icon: 'keyboard' }, { id: 'appearance', label: '外观', icon: 'theme' },
-        { id: 'skills', label: 'Skills', icon: 'shield' }, { id: 'mcp', label: 'MCP', icon: 'gauge' },
-        { id: 'debug', label: '调试', icon: 'gauge' }] as const).map((item) =>
-        <button key={item.id} id={`model-tab-${item.id}`} type="button" role="tab" aria-selected={section === item.id}
-          aria-controls={`model-panel-${item.id}`} disabled={busy !== null} className={styles.sectionTab}
-          onClick={() => requestNavigation({ section: item.id })}><SettingsIcon kind={item.icon} />{item.label}</button>)}
+    <nav className={styles.sections} role="tablist" aria-label="设置分类">
+      {([{ id: 'model', target: 'api', label: '模型', icon: 'key' }, { id: 'software', target: 'appearance', label: '软件设置', icon: 'theme' },
+        { id: 'skills', target: 'skills', label: 'Skills', icon: 'shield' }, { id: 'mcp', target: 'mcp', label: 'MCP', icon: 'gauge' },
+        { id: 'debug', target: 'debug', label: '开发调试', icon: 'gauge' }] as const).map((item) =>
+        <button key={item.id} id={`model-tab-${item.id}`} type="button" role="tab" aria-selected={primary === item.id}
+          aria-controls={`model-panel-${primary === item.id ? section : item.target}`} disabled={busy !== null} className={styles.sectionTab}
+          onClick={() => primary !== item.id && requestNavigation({ section: item.target })}><SettingsIcon kind={item.icon} />{item.label}</button>)}
     </nav>
+    {secondary.length > 0 && <nav className={styles.subSections} role="tablist" aria-label={inModels ? '模型接入方式' : '软件设置分组'}>
+      {secondary.map(({ id, label, icon }) => <button key={id} id={`model-tab-${id}`} type="button" role="tab" aria-selected={section === id}
+        aria-controls={`model-panel-${id}`} disabled={busy !== null} className={styles.sectionTab}
+        onClick={() => requestNavigation({ section: id })}><SettingsIcon kind={icon} />{label}</button>)}
+    </nav>}
 
     {section === 'api' && <div className={styles.apiLayout} role="tabpanel" id="model-panel-api" aria-labelledby="model-tab-api">
       <aside className={styles.providers} aria-label="供应商列表">
@@ -461,7 +474,7 @@ export function ModelSettingsDialog({ current, initialSection, close, report, re
               : section === 'appearance' ? '外观偏好保存在本机，更改立即生效。'
                 : section === 'debug' ? '诊断开关立即生效，退出应用后重置。'
                   : section === 'skills' ? '技能不能改变审核、凭据或主机授权。'
-                    : section === 'mcp' ? '只有点击发现工具才会连接服务器或启动命令。' : '当前版本不提供订阅登录。'}</p>
+                    : section === 'mcp' ? '测试会连接服务器或启动本地命令；只有启用且已授权的 MCP 才会加载到新会话。' : '当前版本不提供订阅登录。'}</p>
       <Button disabled={busy !== null} onClick={() => requestNavigation({ close: true })}>返回</Button>
       {section === 'api' && <Button variant="primary" disabled={busy !== null || !validApi}
         onClick={() => void saveApi()}>{busy === 'save' ? '保存中…' : '保存为默认'}</Button>}

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ipcMain } from 'electron';
 import { createMcpFetch, discoverMcpTools, mcpToolDigest, parseMcpConfig,
   type DiscoveredMcpTool, type McpDiscoveryTarget, type SqliteStore } from '@cloudhelm/adapters';
-import { validateSubagentMcpServer, type SubagentMcpServer } from '@cloudhelm/core';
+import { validateSubagentMcpServer, type DiagnosticEvent, type SubagentMcpServer } from '@cloudhelm/core';
 import type { McpConnectorView, McpHttpConnectorView, McpStdioConnectorView, McpToolView } from '@cloudhelm/contracts';
 import { decryptSecret, encryptSecret } from './credential-storage.js';
 
@@ -14,6 +14,8 @@ interface StoredConnectorBase {
   enabled: boolean;
   revision: number;
   tools: Tool[];
+  testedAt?: number;
+  testFailed?: boolean;
 }
 interface StoredStdioConnector extends StoredConnectorBase {
   kind: 'stdio';
@@ -90,6 +92,8 @@ function normalizeStored(raw: Record<string, unknown>): StoredConnector | undefi
   if (typeof raw.id !== 'string' || typeof raw.label !== 'string') return undefined;
   const base = { id: raw.id, label: raw.label, enabled: raw.enabled === true,
     revision: typeof raw.revision === 'number' ? raw.revision : 1, tools: Array.isArray(raw.tools) ? raw.tools as Tool[] : [] };
+  const test = typeof raw.testedAt === 'number' ? { testedAt: raw.testedAt, testFailed: raw.testFailed === true } : {};
+  Object.assign(base, test);
   if (raw.kind === 'stdio' && typeof raw.command === 'string') {
     const connector: StoredStdioConnector = { ...base, kind: 'stdio', command: raw.command };
     if (Array.isArray(raw.args)) connector.args = raw.args as string[];
@@ -132,18 +136,21 @@ export class McpSettingsAuthority {
   }
 
   list(): McpConnectorView[] {
+    const available = new Set(this.snapshotServers().map(({ id }) => id));
     return this.loadAll().map((connector) => {
+      const availability = available.has(connector.id) ? { availableForConversation: true } : {};
       const tools = connector.tools.map(toolView);
+      const test = connector.testedAt === undefined ? {} : { testedAt: connector.testedAt, testFailed: connector.testFailed };
       if (connector.kind === 'stdio') {
         const view: McpStdioConnectorView = { id: connector.id, label: connector.label, kind: 'stdio', command: connector.command,
           ...(connector.args?.length ? { args: [...connector.args] } : {}),
           ...(connector.envNames?.length ? { envNames: [...connector.envNames] } : {}),
-          ...(connector.cwd ? { cwd: connector.cwd } : {}), enabled: connector.enabled, tools };
+          ...(connector.cwd ? { cwd: connector.cwd } : {}), enabled: connector.enabled, tools, ...test, ...availability };
         return view;
       }
       const view: McpHttpConnectorView = { id: connector.id, label: connector.label, kind: 'http', url: connector.url,
         ...(connector.headerNames?.length ? { headerNames: [...connector.headerNames] } : {}),
-        enabled: connector.enabled, tools };
+        enabled: connector.enabled, tools, ...test, ...availability };
       return view;
     });
   }
@@ -151,16 +158,20 @@ export class McpSettingsAuthority {
   /** Enabled connectors as resolved servers (values decrypted) for the
    * subagent resource snapshot; names never leave this process unencrypted. */
   snapshotServers(): SubagentMcpServer[] {
-    return this.loadAll().filter((connector) => connector.enabled).map((connector) => {
+    return this.loadAll().flatMap((connector): SubagentMcpServer[] => {
+      const toolApprovals = connector.tools.filter(({ allowed }) => allowed).map(({ name, digest }) => ({ name, digest }));
+      if (!connector.enabled || connector.testFailed || !toolApprovals.length) return [];
       if (connector.kind === 'stdio') {
         const env = this.secretValues(connector.id, connector.envNames);
-        return { id: connector.id, label: connector.label, kind: 'stdio', command: connector.command,
+        if (env === undefined && connector.envNames?.length) return [];
+        return [{ id: connector.id, label: connector.label, kind: 'stdio', command: connector.command, toolApprovals,
           ...(connector.args?.length ? { args: [...connector.args] } : {}),
-          ...(env ? { env } : {}), ...(connector.cwd ? { cwd: connector.cwd } : {}) };
+          ...(env ? { env } : {}), ...(connector.cwd ? { cwd: connector.cwd } : {}) }];
       }
       const headers = this.secretValues(connector.id, connector.headerNames);
-      return { id: connector.id, label: connector.label, kind: 'http', url: connector.url,
-        ...(headers ? { headers } : {}) };
+      if (headers === undefined && connector.headerNames?.length) return [];
+      return [{ id: connector.id, label: connector.label, kind: 'http', url: connector.url, toolApprovals,
+        ...(headers ? { headers } : {}) }];
     });
   }
 
@@ -219,7 +230,7 @@ export class McpSettingsAuthority {
     }
   }
 
-  private save(connector: StoredConnector, patch: Partial<Pick<StoredConnector, 'enabled' | 'tools'>>): void {
+  private save(connector: StoredConnector, patch: Partial<Pick<StoredConnector, 'enabled' | 'tools' | 'testedAt' | 'testFailed'>>): void {
     this.store.put(BUCKET, connector.id, { ...connector, ...patch, revision: connector.revision + 1 });
   }
 
@@ -231,17 +242,19 @@ export class McpSettingsAuthority {
       const parsed = JSON.parse(payload) as Record<string, unknown>;
       const values: Record<string, string> = {};
       for (const name of names) if (typeof parsed[name] === 'string') values[name] = parsed[name] as string;
-      return Object.keys(values).length ? values : undefined;
-    } catch { return undefined; } // decryption unavailable: continue without the stored values
+      return Object.keys(values).length === names.length ? values : undefined;
+    } catch { return undefined; }
   }
 
   private discoveryTarget(connector: StoredConnector): McpDiscoveryTarget {
     if (connector.kind === 'stdio') {
       const env = this.secretValues(connector.id, connector.envNames);
+      if (!env && connector.envNames?.length) throw new Error('无法读取 MCP 凭据');
       return { kind: 'stdio', command: connector.command, ...(connector.args?.length ? { args: [...connector.args] } : {}),
         ...(env ? { env } : {}), ...(connector.cwd ? { cwd: connector.cwd } : {}) };
     }
     const headers = this.secretValues(connector.id, connector.headerNames);
+    if (!headers && connector.headerNames?.length) throw new Error('无法读取 MCP 凭据');
     return { kind: 'http', url: connector.url, ...(headers ? { headers } : {}) };
   }
 
@@ -250,26 +263,44 @@ export class McpSettingsAuthority {
     const controller = new AbortController(); this.active.set(connector.id, controller);
     try {
       let found: DiscoveredMcpTool[];
+      const current = () => !controller.signal.aborted
+        && this.loadAll().find(({ id }) => id === connector.id)?.revision === connector.revision;
       try { found = await this.lookup(this.discoveryTarget(connector), controller.signal); }
-      catch { throw new Error('无法发现 MCP 工具：请检查命令或地址、服务状态与协议支持'); }
-      if (controller.signal.aborted || this.loadAll().find(({ id }) => id === connector.id)?.revision !== connector.revision)
+      catch {
+        if (current()) this.save(connector, { testedAt: Date.now(), testFailed: true });
+        throw new Error('无法发现 MCP 工具：请检查命令或地址、服务状态与协议支持');
+      }
+      if (!current())
         throw new Error('连接器设置已变化，未保存发现结果');
       const tools = found.map((tool) => {
         const digest = mcpToolDigest(tool);
         return { ...tool, digest, allowed: connector.tools.some((saved) => saved.digest === digest && saved.allowed) };
       });
-      this.save(connector, { tools });
+      this.save(connector, { tools, testedAt: Date.now(), testFailed: false });
     } finally { this.active.delete(connector.id); }
   }
 }
 
-export function registerMcpSettingsIpc(store: SqliteStore, onChanged?: () => void): void {
+export function validateMcpSelection(raw: unknown, available: readonly { id: string }[]): string[] {
+  if (!Array.isArray(raw) || raw.length > MAX_CONNECTORS || new Set(raw).size !== raw.length
+    || raw.some((id) => typeof id !== 'string' || !available.some((connector) => connector.id === id))) {
+    throw new Error('选中的 MCP 不再可用，请重新选择');
+  }
+  return [...raw] as string[];
+}
+
+export function registerMcpSettingsIpc(store: SqliteStore, onChanged?: () => void, diagnostic?: (event: DiagnosticEvent) => void): void {
   const authority = new McpSettingsAuthority(store);
   ipcMain.handle('cloudhelm:preview-mcp-config', (_event, text: unknown) => parseMcpConfig(text));
   ipcMain.handle('cloudhelm:list-mcp-connectors', () => authority.list());
   ipcMain.handle('cloudhelm:update-mcp-settings', async (_event, action: unknown) => {
-    const result = await authority.update(action);
-    onChanged?.();
-    return result;
+    const discovery = (action as { kind?: unknown } | null)?.kind === 'discover';
+    const start = performance.now();
+    const trace = (level: 'info' | 'error', status: 'finished' | 'failed') => {
+      if (discovery) diagnostic?.({ event: 'mcp.discovery', level, status, durationMs: Math.round(performance.now() - start) });
+    };
+    try { const result = await authority.update(action); trace('info', 'finished'); return result; }
+    catch (error) { trace('error', 'failed'); throw error; }
+    finally { onChanged?.(); }
   });
 }

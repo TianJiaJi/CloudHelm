@@ -159,7 +159,7 @@ export interface ConversationMessage {
   document?: import('./message-content.js').MessageDocument;
   reasoning?: ReasoningView; entryId?: string; streamId?: string; responseStatus?: 'interrupted'; interruption?: UserInterruption; taskId: string; role: 'agent' | 'user' | 'system'; text: string; createdAt: number; model?: ModelChoice }
 export interface TerminalViewState { cwd?: string; cwdUpdatedAt?: number; id: string; hostId: string; taskId?: string; state: 'agent' | 'human' | 'suspended' | 'closed'; replacementTerminalId?: string }
-export interface ConversationStart { thinkingLevel?: ThinkingLevel; hostId: string | null; message: string; model?: ModelChoice; localSelectionTokens: string[] }
+export interface ConversationStart { mcpConnectorIds?: string[]; thinkingLevel?: ThinkingLevel; hostId: string | null; message: string; model?: ModelChoice; localSelectionTokens: string[] }
 export interface LocalScope { path: string; kind: 'file' | 'directory' }
 
 export interface HostView extends HostDraft {
@@ -245,6 +245,8 @@ export function mergeConnectionLosses(existing: ConnectionLossRecord[] | undefin
 }
 
 export interface TaskView {
+  /** Undefined uses automatic loading; an explicit list restricts the conversation. */
+  mcpConnectorIds?: string[];
   budget?: import('./request-budget.js').RequestBudgetState;
   intent?: TaskIntentState;
   thinking?: ThinkingView;
@@ -564,7 +566,7 @@ export type DebugReplayAction = 'status' | 'enable' | 'disable' | 'read' | 'clea
 export interface DebugReplayView { enabled: boolean; file: string; error?: string; text?: string }
 
 export type { SkillDraftDecision, SkillDraftInput, SkillDraftView, SkillDocumentView, SkillFile, SkillImportCandidateView,
-  SkillImportDraftView, SkillImportScanView, SkillSelection, SkillView, SkillWrite } from './skills.js';
+  SkillImportDraftView, SkillImportScanView, SkillInvocation, SkillSelection, SkillView, SkillWrite } from './skills.js';
 export type { McpConnectorDraft, McpConnectorView, McpHttpConnectorDraft, McpHttpConnectorView, McpSettingsAction,
   McpStdioConnectorDraft, McpStdioConnectorView, McpToolView } from './mcp.js';
 
@@ -583,6 +585,7 @@ export interface DesktopAPI {
   updateMcpSettings(action: import('./mcp.js').McpSettingsAction): Promise<import('./mcp.js').McpConnectorView[]>;
   agentMcpSettings(): Promise<boolean>;
   saveAgentMcpSettings(enabled: boolean): Promise<void>;
+  previewSkillFile(name: string, bytes: Uint8Array): Promise<import('./skills.js').SkillImportScanView | import('./skills.js').SkillDraftInput>;
   pickSkillImport(kind: 'file' | 'directory'): Promise<import('./skills.js').SkillImportScanView | import('./skills.js').SkillDraftInput | null>;
   readSkillCandidates(scanId: string, names: string[]): Promise<import('./skills.js').SkillImportDraftView[]>;
   cancelSkillImport(scanId: string): Promise<void>;

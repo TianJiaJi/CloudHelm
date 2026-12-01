@@ -1,6 +1,6 @@
 .page {
   display: flex; flex-direction: column; position: relative; flex: 1; min-width: 0; min-height: 0;
-  padding: 25px 25px 0; gap: 20px; color: var(--text); background: var(--canvas);
+  padding: clamp(14px, 3vw, 25px) clamp(14px, 3vw, 30px) 0; gap: 13px; color: var(--text); background: var(--canvas);
   container: model-settings / inline-size;
 }
 .header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -8,9 +8,13 @@
 .header h1 { margin: 0; font-size: 21px; font-weight: 650; letter-spacing: -.5px; }
 .page button:focus-visible, .unsavedDialog button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .page input { min-width: 0; width: 100%; border: 1px solid var(--border); border-radius: 7px; background: var(--canvas); color: var(--text); padding: 10px 12px; font-size: 12px; outline: none; }
-.page input:focus { border-color: var(--accent); }
+.page input:not([type="checkbox"]):focus { border-color: var(--accent); }
+.page input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .page input::placeholder { color: var(--muted); opacity: .8; }
-.sections { display: flex; flex: none; gap: 19px; border-bottom: 1px solid var(--border); }
+.sections { display: flex; flex: none; gap: 16px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.subSections { display: flex; flex: none; flex-wrap: wrap; gap: 5px; }
+.page .subSections .sectionTab { padding: 7px 10px; border-radius: 7px; border: none; font-size: 12px; }
+.page .subSections .sectionTab[aria-selected="true"] { background: var(--accentSoft); }
 .page .sectionTab { display: flex; align-items: center; gap: 8px; padding: 12px 7px; border-radius: 0; border-bottom: 2px solid transparent; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .page .sectionTab:hover { background: transparent; color: var(--text); }
 .page .sectionTab[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); }

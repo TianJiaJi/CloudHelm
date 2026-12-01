@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { validateKnowledgeDraft, type KnowledgeDraft, type KnowledgeFile } from '@cloudhelm/core';
+import { validateKnowledgeDraft, type KnowledgeDraft } from '@cloudhelm/core';
 
 /** Shared skill-proposal staging (W2b): the main agent's propose_skill and the
  * subagent tool funnel into the same reviewed pipeline — 48 published+pending
@@ -20,11 +20,7 @@ export const SKILL_PROPOSAL_TTL_MS = 24 * 60 * 60 * 1000;
 const RECORD_VERSION = 1;
 const ORIGIN_PATTERN = /^[\w:.-]{1,64}$/u;
 
-export interface SkillProposalFields {
-  id: string;
-  description: string;
-  body: string;
-  files?: KnowledgeFile[];
+export interface SkillProposalFields extends KnowledgeDraft {
   origin?: string;
   taskId: string;
   digest: string;

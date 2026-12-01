@@ -2,6 +2,7 @@ import type { SqliteStore } from '@cloudhelm/adapters';
 import type { SubagentResourceSnapshot, SubagentSkillDocument } from '@cloudhelm/contracts';
 import { McpSettingsAuthority } from './mcp-settings.js';
 import { listSkills, readSkill } from './skill-settings.js';
+import { invocationFlags } from './skill-drafts.js';
 
 /** Snapshot of the enabled MCP connectors and enabled skills (bundled catalog
  * plus published personal skills) that subagent sessions receive (v1.5 P8).
@@ -16,7 +17,7 @@ export function subagentResourceSnapshot(store: SqliteStore): SubagentResourceSn
     if (!skill.enabled) continue;
     try {
       const document = readSkill(store, skill);
-      skills.push({ id: document.id, description: document.description, body: document.body,
+      skills.push({ id: document.id, description: document.description, body: document.body, ...invocationFlags(document),
         ...(document.files?.length ? { files: document.files } : {}) });
     } catch { /* 技能在读取间隙变化：跳过本次快照，下次推送补齐 */ }
   }

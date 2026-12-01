@@ -95,6 +95,7 @@ export async function checkMenusAndShortcuts(page, screenshot) {
   // Shortcut settings: recording, conflict rejection, switch, reset.
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('heading', { name: '模型设置', exact: true }).waitFor();
+  await page.getByRole('tab', { name: '软件设置' }).click();
   await page.getByRole('tab', { name: '快捷键' }).click();
   const panel = page.getByRole('tabpanel');
   await panel.waitFor();

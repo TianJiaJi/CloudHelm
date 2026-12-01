@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { SkillDraftView, SkillFile, SkillSelection } from '@cloudhelm/contracts';
+import type { SkillDraftInput, SkillDraftView, SkillSelection } from '@cloudhelm/contracts';
 import { decideSkillProposal, listSkillProposals, SKILL_PROPOSAL_BUCKET, stageSkillProposal,
   type PendingSkillProposal, type SkillProposalRecord, type SkillProposalStore } from '@cloudhelm/application';
 import { validateKnowledgeDraft } from '@cloudhelm/core';
@@ -8,7 +8,7 @@ export type SkillDraftStore = SkillProposalStore;
 const VERSION = 1;
 
 export type Stored = SkillProposalRecord;
-type Published = SkillSelection & { description: string; body: string; files?: SkillFile[]; source: 'agent' | 'local' };
+type Published = SkillSelection & SkillDraftInput & { source: 'agent' | 'local' };
 
 export function stageSkillDraft(store: SkillDraftStore, taskId: string, input: unknown,
   reserved: (id: string) => boolean, now: number = Date.now(), origin?: string): void {
@@ -17,7 +17,7 @@ export function stageSkillDraft(store: SkillDraftStore, taskId: string, input: u
 
 function draftView(item: PendingSkillProposal): SkillDraftView {
   return { id: item.id, description: item.description, body: item.body,
-    ...(item.files?.length ? { files: item.files } : {}), ...(item.origin ? { origin: item.origin } : {}),
+    ...invocationFlags(item), ...(item.files?.length ? { files: item.files } : {}), ...(item.origin ? { origin: item.origin } : {}),
     taskId: item.taskId, digest: item.digest, expiresAt: item.expiresAt };
 }
 
@@ -46,8 +46,13 @@ export function deletePersonalSkill(store: SkillDraftStore, expected: SkillSelec
   store.remove(SKILL_PROPOSAL_BUCKET, expected.id);
 }
 
+export function invocationFlags({ userInvocable, disableModelInvocation }: import('@cloudhelm/contracts').SkillInvocation) {
+  return { ...(userInvocable === false ? { userInvocable: false } : {}),
+    ...(disableModelInvocation === true ? { disableModelInvocation: true } : {}) };
+}
+
 export function publishedSkills(store: Pick<SkillDraftStore, 'list'>): Published[] {
   return store.list<Stored>(SKILL_PROPOSAL_BUCKET).flatMap((item) => item.state === 'published'
     ? [{ id: item.id, version: item.version, digest: item.digest, description: item.description, body: item.body,
-      ...(item.files?.length ? { files: item.files } : {}), source: item.source ?? 'agent' }] : []);
+      ...invocationFlags(item), ...(item.files?.length ? { files: item.files } : {}), source: item.source ?? 'agent' }] : []);
 }

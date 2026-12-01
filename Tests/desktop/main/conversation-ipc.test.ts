@@ -61,8 +61,9 @@ function setup(task = makeConversation(), running = false) {
     snapshot: vi.fn(() => ({ operations: [], messages })),
     queuedInputs: vi.fn(() => []),
     rebuildVerificationReport: vi.fn(async () => {}),
-    createTask: vi.fn((goal: string, hostIds: string[], modelId: string, localScopes: LocalScope[]) => {
-      const created = { ...makeConversation(hostIds), id: 'new-conversation', session: { version: 1 as const, id: 'new-conversation' }, goal, modelId, localScopes };
+    createTask: vi.fn((goal: string, hostIds: string[], modelId: string, localScopes: LocalScope[], mcpConnectorIds?: string[]) => {
+      const created = { ...makeConversation(hostIds), id: 'new-conversation', session: { version: 1 as const, id: 'new-conversation' }, goal, modelId, localScopes,
+        ...(mcpConnectorIds !== undefined ? { mcpConnectorIds } : {}) };
       conversations.set(created.id, created); return created;
     }),
     setTaskModel: vi.fn((id: string, next: RuntimeProfile) => { Object.assign(conversations.get(id)!, { provider: next.provider, modelId: next.modelId, credentialRevision: next.credentialRevision }); }),
@@ -167,10 +168,21 @@ describe('conversation IPC authorization boundary', () => {
     const created = await invoke<TaskView>('start-conversation', input);
     const expectedHosts = hostId ? [hostId] : [];
     expect(created.hostIds).toEqual(expectedHosts);
-    expect(fixture.state.createTask).toHaveBeenCalledWith(input.message, expectedHosts, profile.modelId, [localScope]);
+    expect(fixture.state.createTask).toHaveBeenCalledWith(input.message, expectedHosts, profile.modelId, [localScope], undefined);
+    expect(created).not.toHaveProperty('mcpConnectorIds');
     const start = fixture.call.mock.calls.map(([request]) => request).find((request) => request.method === 'start-task');
     expect(start).toMatchObject({ task: { hostIds: expectedHosts }, hosts: expectedHosts.map((id) => ({ id })), profile });
     expect(fixture.connectHost.mock.calls.flat()).toEqual(expectedHosts);
+  });
+
+  it('preserves an explicitly empty MCP selection and rejects unavailable connector IDs', async () => {
+    const fixture = setup();
+    const input = { hostId: null, message: 'Inspect publicly available material', localSelectionTokens: [] };
+    await expect(invoke('start-conversation', { ...input, mcpConnectorIds: ['unconfigured'] })).rejects.toThrow('不再可用');
+    expect(fixture.state.createTask).not.toHaveBeenCalled();
+    const created = await invoke<TaskView>('start-conversation', { ...input, mcpConnectorIds: [] });
+    expect(created.mcpConnectorIds).toEqual([]);
+    expect(fixture.call).toHaveBeenCalledWith(expect.objectContaining({ method: 'start-task', task: expect.objectContaining({ mcpConnectorIds: [] }) }));
   });
 
   it.each([['host-a', 'host-b'], { hostId: 'host-a' }, 1, undefined, ''].map((hostId) => ({ hostId })))('rejects malformed host authorization before side effects: $hostId', async ({ hostId }) => {

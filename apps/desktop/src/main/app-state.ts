@@ -515,12 +515,13 @@ export class AppState {
     return this.recoveryDecisions.accept(operationId, explanation, at, sourceTaskId, evidenceOperationIds, disposition);
   }
 
-  createTask(goal: string, hostIds: string[], modelId: string, localScopes: LocalScope[]): TaskView {
+  createTask(goal: string, hostIds: string[], modelId: string, localScopes: LocalScope[], mcpConnectorIds?: string[]): TaskView {
     const authorized = [...new Set(hostIds)];
     if (!goal.trim() || authorized.some((id) => !this.hosts.has(id))) throw new Error('Describe a goal and select valid hosts');
     const now = Date.now();
     const task: TaskView = {
       id: randomUUID(), goal: goal.trim(), hostIds: authorized,
+      ...(mcpConnectorIds !== undefined ? { mcpConnectorIds } : {}),
       reviewModesByHost: Object.fromEntries(authorized.map((id) => [id, this.getHost(id).defaultMode])), reviewRevision: 1,
       localScopes, status: 'draft', modelId, provider: this.profile.provider, baseUrl: this.profile.baseUrl,
       requestCount: 0, requestLimit: 100, budget: createRequestBudget(randomUUID()), createdAt: now, updatedAt: now

@@ -4,11 +4,12 @@
  * (subagent-resources); this file carries the cross-process projection, kept
  * in lockstep by tests. */
 
-import type { SkillFile } from './skills.js';
+import type { SkillFile, SkillInvocation } from './skills.js';
 
 /** Resolved stdio server (npx/uvx style): env values are literal, never
  * `${VAR}`-expanded, and stay in main/utility process memory only. */
 export interface SubagentMcpStdioServer {
+  toolApprovals?: { name: string; digest: string }[];
   id: string;
   label: string;
   kind: 'stdio';
@@ -19,6 +20,7 @@ export interface SubagentMcpStdioServer {
 }
 
 export interface SubagentMcpHttpServer {
+  toolApprovals?: { name: string; digest: string }[];
   id: string;
   label: string;
   kind: 'http';
@@ -28,7 +30,7 @@ export interface SubagentMcpHttpServer {
 
 export type SubagentMcpServer = SubagentMcpStdioServer | SubagentMcpHttpServer;
 
-export interface SubagentSkillDocument {
+export interface SubagentSkillDocument extends SkillInvocation {
   id: string;
   description: string;
   body: string;

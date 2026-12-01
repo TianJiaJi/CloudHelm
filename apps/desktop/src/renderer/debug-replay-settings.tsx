@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DebugReplayAction, DebugReplayView } from '@cloudhelm/contracts';
 import { Button, Icon } from './ui/index.js';
+import { copyText } from './clipboard.js';
 import styles from './debug-settings.module.css';
 
 export function DebugReplaySettings({ report }: { report(error: string): void }): React.JSX.Element {
@@ -9,6 +10,7 @@ export function DebugReplaySettings({ report }: { report(error: string): void })
   const [filter, setFilter] = useState('');
   const [kind, setKind] = useState('');
   const [text, setText] = useState<string>();
+  const [notice, setNotice] = useState('');
   useEffect(() => {
     let active = true;
     void window.cloudhelm.debugReplay('status').then((value) => { if (active) setView(value); },
@@ -30,7 +32,7 @@ export function DebugReplaySettings({ report }: { report(error: string): void })
   const shown = useMemo(() => (!kind && !query) || !text ? text : text.split('\n').filter((line) => {
     try {
       const row = JSON.parse(line);
-      return (!kind || row?.type === kind) && (!query || [row?.taskId, row?.operationId, row?.toolCallId, row?.requestId].includes(query));
+      return (!kind || row?.type === kind) && (!query || [row?.taskId, row?.operationId, row?.toolCallId, row?.requestId, row?.captureId, row?.roundId].includes(query));
     } catch { return false; }
   }).join('\n'), [text, kind, query]);
   return <section className={styles.card} aria-label="调试与离线回放">
@@ -49,8 +51,15 @@ export function DebugReplaySettings({ report }: { report(error: string): void })
       <div className={styles.actions}><label>记录类型 <select value={kind} onChange={(event) => setKind(event.target.value)}>
         <option value="">全部</option><option value="message">对话</option><option value="diagnostic">运行诊断</option>
         <option value="operation-record">操作</option><option value="terminal-command-record">终端记录</option>
-      </select></label><label>会话、操作或调用 ID <input value={filter} onChange={(event) => setFilter(event.target.value)} /></label></div>
+        <option value="model-payload">模型请求载荷</option><option value="capture-start">采集起点</option>
+      </select></label><label>会话、操作、请求或采集 ID <input value={filter} onChange={(event) => setFilter(event.target.value)} /></label></div>
       <textarea aria-label="本地回放记录" readOnly rows={12} value={shown ?? ''} />
+      <div className={styles.actions}><Button disabled={!shown?.trim() || busy} onClick={async () => {
+        if (window.confirm('详细回放可能包含本地项目或对话信息。确认复制筛选结果？')) {
+          setNotice(await copyText(shown ?? '') ? '已复制筛选后的回放。分享前请检查内容。' : '无法写入剪贴板。');
+        }
+      }}>复制筛选后的 JSONL</Button></div>
+      {notice && <p role="status">{notice}</p>}
       {!shown?.trim() && <p>没有匹配的记录。</p>}
     </div>}
   </section>;

@@ -1,94 +1,105 @@
 import { useEffect, useRef, useState } from 'react';
-import type { SkillDraftView, SkillImportScanView, SkillView } from '@cloudhelm/contracts';
+import type { SkillDraftView, SkillView } from '@cloudhelm/contracts';
 import { errorMessage } from './error-presentation.js';
-import { Button } from './ui/index.js';
-import { SkillDraftReview } from './skill-draft-review.js';
-import { newSkill, SkillLibraryEditor, type SkillEditState } from './skill-library-editor.js';
-import { SkillDirectoryImport } from './skill-directory-import.js';
-import styles from './model-settings.module.css';
+import { Button, Icon, SegmentedControl, type SegmentedOption } from './ui/index.js';
+import { SkillDraftReview, skillOriginLabel } from './skill-draft-review.js';
+import { skillInvocationLabel } from './skill-document-preview.js';
+import { SkillLibraryEditor, newSkill, type SkillEditState } from './skill-library-editor.js';
+import { SkillImportDialog } from './skill-import-dialog.js';
+import styles from './extension-settings.module.css';
+
+type Filter = 'all' | 'built-in' | 'personal' | 'review';
+function origin(skill: SkillView): string { return skill.source === 'agent' ? 'AI 创建' : skill.source === 'local' ? '个人' : '内置'; }
 
 export function SkillsSettings(): React.JSX.Element {
   const [items, setItems] = useState<SkillView[]>();
   const [drafts, setDrafts] = useState<SkillDraftView[]>([]);
-  const lock = useRef(false);
-  const [editing, setEditing] = useState<SkillEditState>();
-  const [importing, setImporting] = useState<SkillImportScanView>();
   const [query, setQuery] = useState('');
-  const [error, setError] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
   const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState('');
+  const [reviewError, setReviewError] = useState('');
   const [revision, setRevision] = useState(0);
+  const [editing, setEditing] = useState<SkillEditState>();
+  const [importing, setImporting] = useState(false);
+  const [review, setReview] = useState<SkillDraftView>();
+  const lock = useRef(false);
+  const changed = () => setRevision((value) => value + 1);
+
   useEffect(() => {
     let active = true;
-    void Promise.all([window.cloudhelm.listSkills(), window.cloudhelm.listSkillDrafts()]).then(([skills, proposals]) => {
-      if (active) { setItems(skills); setDrafts(proposals); }
-    })
-      .catch((cause: unknown) => { if (active) setError(errorMessage(cause)); });
+    void Promise.all([window.cloudhelm.listSkills(), window.cloudhelm.listSkillDrafts()]).then(([next, pending]) => {
+      if (active) { setItems(next); setDrafts(pending); setError(''); }
+    }).catch((cause) => { if (active) setError(errorMessage(cause)); });
     return () => { active = false; };
   }, [revision]);
-  useEffect(() => window.cloudhelm.onEvent((event) => {
-    if (event.type === 'skill-library-changed') setRevision((value) => value + 1);
-  }), []);
-  async function toggle(skill: SkillView): Promise<void> {
+
+  async function update(id: string, action: () => Promise<void>, showError = setError): Promise<void> {
     if (lock.current) return;
-    lock.current = true; setBusy(skill.id); setError('');
-    try {
-      const { id, version, digest, enabled } = skill;
-      await window.cloudhelm.setSkillEnabled({ id, version, digest }, !enabled);
-      setItems((list) => list?.map((item) => item.id === id ? { ...item, enabled: !enabled } : item));
-    } catch (cause) { setError(errorMessage(cause)); }
+    lock.current = true; setBusy(id); showError('');
+    try { await action(); }
+    catch (cause) { showError(errorMessage(cause)); }
     finally { lock.current = false; setBusy(undefined); }
   }
-  async function decide(draft: SkillDraftView, approve: boolean): Promise<void> {
-    if (lock.current) return;
-    lock.current = true; setBusy(draft.id); setError('');
-    try {
-      const { id, taskId, digest } = draft;
-      await window.cloudhelm.decideSkillDraft({ id, taskId, digest, approve });
-      setDrafts((list) => list.filter((entry) => entry.digest !== digest));
-    } catch (cause) { setError(errorMessage(cause)); }
-    finally { lock.current = false; setBusy(undefined); setRevision((value) => value + 1); }
-  }
-  async function edit(operation: () => Promise<SkillEditState | null>): Promise<void> {
-    if (lock.current) return;
-    lock.current = true; setBusy('editor'); setError('');
-    try { const entry = await operation(); if (entry) setEditing(entry); }
-    catch (cause) { setError(errorMessage(cause)); }
-    finally { lock.current = false; setBusy(undefined); }
-  }
-  async function scanDirectory(): Promise<void> {
-    if (lock.current) return;
-    lock.current = true; setBusy('import'); setError('');
-    try {
-      const result = await window.cloudhelm.pickSkillImport('directory');
-      if (result && 'scanId' in result) setImporting(result);
-    } catch (cause) { setError(errorMessage(cause)); }
-    finally { lock.current = false; setBusy(undefined); }
-  }
-  const matched = items?.filter((item) => `${item.id} ${item.description}`.toLowerCase().includes(query.trim().toLowerCase()));
-  return <div className={styles.detail} role="tabpanel" id="model-panel-skills" aria-labelledby="model-tab-skills">
-    <div className={styles.providerHeading}><div><h2>Skills</h2><p>在聊天框左下角「+」为单条消息选择技能。启用只表示可选，不会自动加载，也不会授予执行权限。</p></div></div>
-    <div className={styles.urlRow}>
-      <input aria-label="搜索技能库" placeholder="搜索技能" value={query} onChange={(event) => setQuery(event.target.value)} />
-      <Button disabled={!!busy || !!editing || !!importing} onClick={() => setEditing(newSkill())}>新建技能</Button>
-      <Button disabled={!!busy || !!editing || !!importing} onClick={() => void edit(async () => {
-        const initial = await window.cloudhelm.pickSkillImport('file');
-        return initial && 'body' in initial ? { initial } : null;
-      })}>上传 SKILL.md</Button>
-      <Button disabled={!!busy || !!editing || !!importing} onClick={() => void scanDirectory()}>导入技能目录</Button>
-    </div>
-    <p className={styles.hint}>导入技能目录时会把 SKILL.md 与同目录附属文本文件一并存入技能库；二进制、超大与无效文件自动跳过。附属文件仅在子代理工作区物化，不会自动执行。</p>
-    {importing && <SkillDirectoryImport scan={importing} close={() => setImporting(undefined)} changed={() => setRevision((value) => value + 1)} />}
-    {editing && <SkillLibraryEditor entry={editing} close={() => setEditing(undefined)} changed={() => setRevision((value) => value + 1)} />}
-    {error && <p role="alert" className={styles.loadError}>{error} <Button onClick={() => setRevision((value) => value + 1)}>重新读取</Button></p>}
-    {!items && !error && <p role="status">正在读取内置技能…</p>}
-    <SkillDraftReview drafts={drafts} busy={!!busy} decide={decide} />
-    {matched?.map((skill) => <section key={skill.id} className={styles.providerHeading}>
-      <div><h3>{skill.id} <small>v{skill.version} · {skill.source === 'agent' ? 'AI 创建' : skill.source === 'local' ? '个人' : '内置'} · {skill.enabled ? '已启用' : '已停用'}</small></h3><p>{skill.description}</p></div>
-      <div className={styles.urlRow}>
-        <Button disabled={!!busy || !!editing || !!importing} onClick={() => void edit(async () => ({ initial: await window.cloudhelm.readSkill(skill), ref: skill }))}>{skill.source ? '编辑' : '查看'}</Button>
-        <Button disabled={!!busy} onClick={() => void toggle(skill)}>{busy === skill.id ? '保存中…' : skill.enabled ? '停用' : '启用'}</Button>
+
+  const matches = ({ id, description }: { id: string; description: string }) =>
+    `${id} ${description}`.toLowerCase().includes(query.trim().toLowerCase());
+  const matched = items?.filter((item) => matches(item) && (filter === 'all' || (filter === 'personal' ? !!item.source : !item.source)));
+  const reviewList = drafts.filter(matches);
+  const filters: SegmentedOption<Filter>[] = [{ value: 'all', label: `全部 ${items?.length ?? 0}` }, { value: 'built-in', label: '内置' },
+    { value: 'personal', label: '个人与 AI' }, { value: 'review', label: `待审核 ${drafts.length}` }];
+
+  return <div className={`${styles.panel} ${styles.skillsPanel}`} role="tabpanel" id="model-panel-skills" aria-labelledby="model-tab-skills">
+    <div className={styles.content}>
+      <header className={styles.heading}><div><h2>技能库</h2><p>管理可复用的指令与附属文件。AI 按需读取启用的技能；也可在聊天框「+ → 技能」为单条消息添加。</p></div></header>
+      <div className={styles.toolbar}>
+        <input type="search" aria-label="搜索技能库" placeholder="搜索技能…" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <Button title="刷新技能" aria-label="刷新技能" disabled={!!busy} onClick={changed}><Icon name="refresh" size={14} /></Button>
+        <Button disabled={!!busy} onClick={() => setEditing(newSkill())}>新建技能</Button>
+        <Button disabled={!!busy} onClick={() => setImporting(true)} variant="primary"><Icon name="plus" size={14} />添加技能包</Button>
       </div>
-    </section>)}
-    <p className={styles.hint}>停用后不能再附加；已发送的内容不会从历史中撤回。你也可以在对话中请 AI 创建技能，再来此审核。</p>
+      <div className={styles.skillFilters}>
+        <SegmentedControl<Filter> ariaLabel="技能库筛选" value={filter} onValueChange={setFilter} options={filters} />
+      </div>
+      {error && <p role="alert" className={styles.error}>{error}</p>}
+      <div className={styles.list} aria-label={filter === 'review' ? '待审核技能' : '已发布技能'}>
+        {filter === 'review' ? <>
+          {reviewList.map((draft) => <div key={draft.digest} className={styles.skillRow}>
+            <span className={styles.rowIcon}><Icon name="shield" size={17} /></span>
+            <span className={styles.identity}><strong>{draft.id}</strong><small title={draft.description}>{skillOriginLabel(draft.origin)} · {draft.description}</small></span>
+            <span className={styles.badge}>{draft.files?.length ?? 0} 个附属文件</span>
+            <Button disabled={!!busy} onClick={() => { setReview(draft); setReviewError(''); }}>审核</Button>
+          </div>)}
+          {!reviewList.length && <div className={styles.empty}>{query ? '没有匹配的草案。' : '暂无待审核草案。可在对话里请 AI 为你起草技能。'}</div>}
+        </> : <>
+          {matched?.map((skill) => <div key={skill.id} className={styles.skillRow}>
+            <span className={styles.rowIcon}><Icon name="file" size={17} /></span>
+            <span className={styles.identity}><strong>{skill.id}</strong><small title={skill.description}>{skill.description}</small></span>
+            <span className={styles.badge}>{origin(skill)} · v{skill.version} · {skillInvocationLabel(skill)}</span>
+            <div className={styles.actions}>
+              <Button disabled={!!busy} onClick={() => void update(skill.id, async () => {
+                setEditing({ initial: await window.cloudhelm.readSkill(skill), ref: skill });
+              })}>{skill.source ? '编辑' : '查看'}</Button>
+              <input type="checkbox" role="switch" aria-label={`启用 ${skill.id}`} checked={skill.enabled} disabled={!!busy}
+                onChange={(event) => { const enabled = event.target.checked; void update(skill.id, async () => {
+                  const { id, version, digest } = skill;
+                  await window.cloudhelm.setSkillEnabled({ id, version, digest }, enabled);
+                  setItems((list) => list?.map((item) => item.id === id ? { ...item, enabled } : item));
+                }); }} />
+            </div>
+          </div>)}
+          {!matched?.length && <div className={styles.empty}>{!items ? (error ? '无法读取技能库' : '正在读取技能库…') : '没有匹配的技能。'}</div>}
+        </>}
+      </div>
+      <p className={styles.hint}>技能不授予执行权限。已交付的消息和已经启动的子代理不会因停用而撤回。</p>
+    </div>
+    {importing && <SkillImportDialog close={() => setImporting(false)} changed={changed} edit={(initial) => { setImporting(false); setEditing({ initial, imported: true }); }} />}
+    {editing && <SkillLibraryEditor entry={editing} close={() => setEditing(undefined)} changed={changed} />}
+    {review && <SkillDraftReview draft={review} busy={!!busy} close={() => setReview(undefined)} error={reviewError}
+      decide={(approve) => update(review.id, async () => {
+        const { id, taskId, digest } = review;
+        await window.cloudhelm.decideSkillDraft({ id, taskId, digest, approve });
+        setReview(undefined); changed();
+      }, setReviewError)} />}
   </div>;
 }

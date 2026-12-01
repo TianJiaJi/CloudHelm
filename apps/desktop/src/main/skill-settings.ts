@@ -1,12 +1,12 @@
 import type { SqliteStore } from '@cloudhelm/adapters';
-import type { SkillDocumentView, SkillFile, SkillSelection, SkillView } from '@cloudhelm/contracts';
+import type { SkillDocumentView, SkillFile, SkillInvocation, SkillSelection, SkillView } from '@cloudhelm/contracts';
 import { createBundledSkillCatalog } from './skill-catalog.js';
-import { publishedSkills } from './skill-drafts.js';
+import { invocationFlags, publishedSkills } from './skill-drafts.js';
 
 type SettingsStore = Pick<SqliteStore, 'get' | 'put' | 'list'>;
 const catalog = createBundledSkillCatalog();
 export const isBundledSkill = (id: string): boolean => catalog.list().some((entry) => entry.id === id);
-function getSkill(store: SettingsStore, ref: SkillSelection): { body: string; files?: SkillFile[] } | undefined {
+function getSkill(store: SettingsStore, ref: SkillSelection): ({ body: string; files?: SkillFile[] } & SkillInvocation) | undefined {
   return catalog.getExact(ref) ?? publishedSkills(store).find(({ id, version, digest }) => id === ref.id && version === ref.version && digest === ref.digest);
 }
 function preference(store: SettingsStore, id: string): { enabled: boolean; revision: number } {
@@ -26,8 +26,8 @@ export function skillSelection(value: unknown): SkillSelection {
 
 export function listSkills(store: SettingsStore): SkillView[] {
   return [...catalog.list().map((metadata) => ({ ...metadata, enabled: preference(store, metadata.id).enabled })),
-    ...publishedSkills(store).map(({ id, description, version, digest, source }) => ({ id, description, version, digest,
-      source, enabled: preference(store, id).enabled }))];
+    ...publishedSkills(store).map(({ id, description, version, digest, source, ...skill }) => ({ id, description, version, digest,
+      source, ...invocationFlags(skill), enabled: preference(store, id).enabled }))];
 }
 
 export function readSkill(store: SettingsStore, value: unknown): SkillDocumentView {
@@ -56,6 +56,7 @@ export function resolveSelectedSkills(store: SettingsStore, value: unknown) {
     if (!document) throw new Error('技能已停用或版本变化，请重新选择');
     const { enabled, revision } = preference(store, ref.id);
     if (!enabled) throw new Error('技能已停用或版本变化，请重新选择');
+    if (document.userInvocable === false) throw new Error('该技能不允许从聊天菜单手动调用');
     return { ref, document, revision };
   });
   return {

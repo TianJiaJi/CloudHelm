@@ -1,35 +1,28 @@
+import { useState } from 'react';
 import type { SkillDraftView } from '@cloudhelm/contracts';
 import { Button } from './ui/index.js';
-import styles from './model-settings.module.css';
+import { SettingsModal } from './settings-modal.js';
+import { SkillDocumentPreview } from './skill-document-preview.js';
+import styles from './extension-settings.module.css';
 
-function originLabel(origin?: string): string {
-  if (origin === 'main') return '主代理草案';
-  if (origin && origin.startsWith('subagent:')) return `子代理草案（${origin.slice('subagent:'.length)}）`;
-  return 'AI 草案';
+export function skillOriginLabel(origin?: string): string {
+  return origin === 'main' ? '主代理草案' : origin?.startsWith('subagent:') ? '子代理草案' : 'AI 草案';
 }
 
-export function SkillDraftReview({ drafts, busy, decide }: {
-  drafts: SkillDraftView[]; busy: boolean; decide(draft: SkillDraftView, approve: boolean): Promise<void>;
-}): React.JSX.Element | null {
-  if (!drafts.length) return null;
-  return <section aria-label="待审核技能草案" className={styles.fields}>
-    <h3>待审核草案</h3>
-    <p>先阅读描述、正文与全部附属文件。发布后，技能才会出现在聊天框的技能菜单中，不会自动添加到对话；附属文件会物化到子代理工作区，请一并确认内容安全。</p>
-    {drafts.map((draft) => <details key={`${draft.id}:${draft.digest}`}>
-      <summary>{draft.id} · {originLabel(draft.origin)}</summary>
-      <p>{draft.description}</p>
-      <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '22rem', overflow: 'auto' }}>{draft.body}</pre>
-      {!!draft.files?.length && <details><summary>附属文件（{draft.files.length}）</summary>
-        {draft.files.map((file) => <div key={file.path}>
-          <p className={styles.hint}>{file.path}</p>
-          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '16rem', overflow: 'auto' }}>{file.content}</pre>
-        </div>)}
-      </details>}
-      <p className={styles.hint}>来源对话：{draft.taskId} · 截止：{new Date(draft.expiresAt).toLocaleString()}</p>
-      <div className={styles.urlRow}>
-        <Button variant="primary" disabled={busy} onClick={() => void decide(draft, true)}>批准并发布</Button>
-        <Button disabled={busy} onClick={() => void decide(draft, false)}>拒绝草案</Button>
-      </div>
-    </details>)}
-  </section>;
+export function SkillDraftReview({ draft, busy, decide, close, error }: {
+  draft: SkillDraftView; busy: boolean; decide(approve: boolean): Promise<void>; close(): void; error?: string;
+}): React.JSX.Element {
+  const [confirmed, confirm] = useState(false);
+  return <SettingsModal title={`审核技能 · ${draft.id}`} subtitle={`${skillOriginLabel(draft.origin)} · 截止 ${new Date(draft.expiresAt).toLocaleString()}`}
+    close={close} busy={busy} footer={<>
+      <Button disabled={busy} onClick={close}>稍后处理</Button>
+      <Button disabled={busy} onClick={() => void decide(false)}>拒绝草案</Button>
+      <Button variant="primary" disabled={busy || !confirmed} onClick={() => void decide(true)}>批准并发布</Button>
+    </>}>
+    <SkillDocumentPreview draft={draft} />
+    <p className={styles.hint}>请核对脚本与指令的用途。发布不会运行文件，也不授予 SSH 或操作批准权限。来源对话：{draft.taskId}</p>
+    <label className={styles.inlineCheck}><input type="checkbox" checked={confirmed} disabled={busy}
+      onChange={(event) => confirm(event.target.checked)} />我已检查正文及全部附属文件</label>
+    {error && <p role="alert" className={styles.error}>{error}</p>}
+  </SettingsModal>;
 }

@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import type { AppEvent, AppSnapshot, DesktopAPI, TerminalViewState, ReferenceBody } from '@cloudhelm/contracts';
+import type { AppEvent, AppSnapshot, DebugDiagnosticEntry, DesktopAPI, TerminalViewState, ReferenceBody } from '@cloudhelm/contracts';
 import { App } from '../../../apps/desktop/src/renderer/app.js';
 import { useTheme } from '../../../apps/desktop/src/renderer/theme-store.js';
 import '../../../apps/desktop/src/renderer/theme.css';
@@ -31,11 +31,13 @@ let layout = { mode: sessionStorage.getItem('fixture-layout') === 'agent' ? 'age
 
 let diagnosticsRecording = false;
 let securityTracing = false;
+let diagnosticEvents: DebugDiagnosticEntry[] = [];
 let detailedReplay = false;
 let skillEnabled = true;
 let publishedFixtureSkill = false;
 let draftDecided = false;
-const skillDraft = { id: 'checklist', description: '发布前检查', body: '先核对变更证据。', taskId: 'demo-task', digest: 'c'.repeat(64), expiresAt: Date.now() + 86400000 };
+const skillDraft = { id: 'checklist', description: '发布前检查', body: '先核对变更证据。', taskId: 'demo-task', digest: 'c'.repeat(64), expiresAt: Date.now() + 86400000,
+  files: [{ path: 'scripts/check.py', content: 'print("fixture")' }] };
 let mcpConnectors: Awaited<ReturnType<DesktopAPI['listMcpConnectors']>> = [];
 let agentMcp = false;
 const referenceBodies = new Map<string, ReferenceBody>();
@@ -47,6 +49,7 @@ const api: DesktopAPI = {
   saveManualFile: async (input) => { calls.push({ kind: 'save-manual-file', input }); },
   closeManualFile: async () => {},
   changeManualFile: async (input) => { calls.push({ kind: 'change-manual-file', input }); return true; },
+  previewSkillFile: async () => ({ id: 'imported-guide', description: '导入测试', body: '# Guide' }),
   pickSkillImport: async () => ({ id: 'imported-guide', description: '导入测试', body: '# Guide' }),
   readSkillCandidates: async () => [],
   cancelSkillImport: async () => {},
@@ -73,18 +76,26 @@ const api: DesktopAPI = {
     else if (action.kind === 'remove') mcpConnectors = mcpConnectors.filter(({ id }) => id !== action.id);
     else if (action.kind === 'discover') {
       const connector = mcpConnectors.find(({ id }) => id === action.id)!;
+      connector.testedAt = Date.now();
       connector.tools = [{ name: 'search', description: '查找资料', readOnlyHint: true, destructiveHint: false,
         idempotentHint: false, openWorldHint: true, digest: 'f'.repeat(64), allowed: false }];
     } else if (action.kind === 'allow') {
       mcpConnectors.find(({ id }) => id === action.id)!.tools.find(({ name }) => name === action.name)!.allowed = action.enabled;
-    }
+    } else if (action.kind === 'enabled') mcpConnectors.find(({ id }) => id === action.id)!.enabled = action.enabled;
+    for (const connector of mcpConnectors) connector.availableForConversation = connector.enabled && connector.tools.some(({ allowed }) => allowed);
     return structuredClone(mcpConnectors);
   },
   debugDiagnostics: async (action) => {
     if (action === 'start' || action === 'stop') diagnosticsRecording = action === 'start';
+    if (action === 'capture') {
+      diagnosticsRecording = true;
+      diagnosticEvents = [{ time: new Date().toISOString(), level: 'info', event: 'capture.start' }];
+    }
+    if (action === 'mark' && diagnosticsRecording) diagnosticEvents.push({ time: new Date().toISOString(), level: 'info', event: 'capture.reproduction' });
+    if (action === 'clear') diagnosticEvents = [];
     if (action === 'security-on' || action === 'security-off') securityTracing = action === 'security-on';
     calls.push({ kind: 'debug-diagnostics', action });
-    return { recording: diagnosticsRecording, traceSecurity: securityTracing, safety: 'enforced', events: [] };
+    return { recording: diagnosticsRecording, traceSecurity: securityTracing, safety: 'enforced', capacity: 200, events: structuredClone(diagnosticEvents) };
   },
   debugReplay: async (action) => {
     if (action === 'enable') detailedReplay = true;

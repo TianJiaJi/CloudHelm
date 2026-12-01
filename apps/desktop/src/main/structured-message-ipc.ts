@@ -56,6 +56,7 @@ export function registerStructuredMessageIpc({ state, store, runtime, references
   });
   ipcMain.handle('cloudhelm:send-structured', (event, input: StructuredSend) => {
     if (input?.queueMode !== undefined && !['steer', 'followUp'].includes(input.queueMode)) throw new Error('无效消息投递方式');
+    if (input?.conversationId && input.mcpConnectorIds !== undefined) throw new Error('MCP 选择只适用于新对话');
     const id = input?.document?.requestId;
     if (typeof id !== 'string' || !/^[\w-]{1,100}$/u.test(id) || !Array.isArray(input.document.parts) || !input.document.parts.length || input.document.parts.length > 1000) throw new Error('无效消息');
     const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
@@ -151,7 +152,8 @@ export function registerStructuredMessageIpc({ state, store, runtime, references
         const title = parts.filter((part) => part.type === 'text').map((part) => part.text).join('').trim().slice(0, 200) ||
           (bodies.some((body) => body.reference.kind === 'terminal') ? '请分析这段终端输出' : '分析粘贴内容');
         const created = await start({ hostId: input.hostId, message: title, model: input.model,
-          thinkingLevel: input.thinkingLevel, localSelectionTokens: input.localSelectionTokens }, prepared.document, prepared.text, prepared.intent, (currentScopes) => {
+          thinkingLevel: input.thinkingLevel, localSelectionTokens: input.localSelectionTokens,
+          ...(input.mcpConnectorIds !== undefined ? { mcpConnectorIds: input.mcpConnectorIds } : {}) }, prepared.document, prepared.text, prepared.intent, (currentScopes) => {
           if (job.canceled || !job.current?.() || JSON.stringify(currentScopes) !== JSON.stringify(scopes)) throw new Error('发送准备绑定已变化，草稿已保留');
         }, (createdId) => {
           // Record the identity before any model/runtime dispatch, not only after its response.

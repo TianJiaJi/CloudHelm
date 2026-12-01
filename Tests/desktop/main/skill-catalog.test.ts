@@ -9,16 +9,30 @@ describe('built-in knowledge catalog', () => {
   it('lists only exact allowlisted metadata and loads the matching document', () => {
     const catalog = createBundledSkillCatalog();
     const metadata = catalog.list();
-    expect(metadata.map(({ id }) => id)).toEqual(['change-safety', 'incident-discipline', 'delegation-playbook', 'tool-combination']);
+    expect(metadata.map(({ id }) => id)).toEqual(['change-safety', 'incident-discipline', 'delegation-playbook', 'tool-combination',
+      'host-health-check', 'docker-troubleshooting', 'service-deployment', 'network-https-diagnosis', 'server-security-review', 'evidence-driven-debugging']);
     expect(Object.isFrozen(metadata)).toBe(true);
     for (const entry of metadata) {
       expect(entry).not.toHaveProperty('body');
       expect(entry.digest).toMatch(/^[\da-f]{64}$/u);
       expect(catalog.getExact(entry)?.body).not.toContain('run_remote');
-      expect(catalog.getExact(entry)?.body).toContain('不改变任何授权');
+      expect(catalog.getExact(entry)?.body).toMatch(/不改变任何授权|does not change authorization/u);
       expect(catalog.getExact({ ...entry, id: '../' + entry.id })).toBeUndefined();
       expect(catalog.getExact({ ...entry, version: entry.version + 1 })).toBeUndefined();
       expect(catalog.getExact({ ...entry, digest: '0'.repeat(64) })).toBeUndefined();
+    }
+  });
+
+  it('ships actionable English workflows without executable installation side effects', () => {
+    const catalog = createBundledSkillCatalog();
+    for (const entry of catalog.list().slice(4)) {
+      const document = catalog.getExact(entry)!;
+      expect(entry.description).toMatch(/^Use /u);
+      expect(entry.description).not.toMatch(/[\u3400-\u9fff]/u);
+      expect(document.body).toMatch(/## (Workflow|Evidence ladder|Preflight and plan|Layered workflow|Review sequence|Debugging loop)/u);
+      expect(document.body).toMatch(/## (Output|Handoff)/u);
+      expect(document.body).toContain('Use only currently available tools');
+      expect(document.body).toContain('Adapt the final response language to the user');
     }
   });
 

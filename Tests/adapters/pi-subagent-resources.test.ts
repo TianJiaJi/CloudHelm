@@ -99,7 +99,7 @@ describe('subagent skill materialization', () => {
     expect(directory).toBe(join(workspace, 'skills'));
     expect((await readdir(directory!)).sort()).toEqual([SKILL.id]);
     const text = await readFile(join(directory!, SKILL.id, SUBAGENT_SKILL_FILE), 'utf8');
-    expect(text).toBe(`---\nname: ${SKILL.id}\ndescription: ${SKILL.description}\n---\n${SKILL.body}\n`);
+    expect(text).toBe(`---\nname: ${SKILL.id}\ndescription: ${JSON.stringify(SKILL.description)}\n---\n${SKILL.body}\n`);
     for (const marker of CREDENTIAL_MARKERS) expect(text.toLowerCase()).not.toContain(marker.toLowerCase());
   });
 

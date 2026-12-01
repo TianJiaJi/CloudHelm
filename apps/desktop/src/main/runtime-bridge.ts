@@ -38,12 +38,26 @@ export class RuntimeBridge {
   async call<T = unknown>(call: RuntimeCall): Promise<T> {
     if (this.stopped || this.closing) throw new Error('AI 运行进程已停止，请重新打开 CloudHelm 并核验远端状态。');
     const id = randomUUID();
+    const started = performance.now();
+    const category = call.method === 'list-remote' || call.method.startsWith('manual-file-') || call.method === 'manual-sftp-upload' ? 'sftp'
+      : call.method === 'connect' || call.method === 'disconnect' || call.method === 'test-host' ? 'ssh' : undefined;
+    function metadata(level: 'info' | 'error', status: string): DiagnosticEvent {
+      return { event: `${category ?? 'runtime'}.${call.method}`, level, status, requestId: id,
+        durationMs: Math.round(performance.now() - started) };
+    }
     return new Promise<T>((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.pending.delete(id);
+        this.diagnostic({ ...metadata('error', 'timeout'), event: 'runtime.call-timeout' });
         reject(new Error('Runtime request timed out'));
       }, runtimeCallTimeout(call));
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timeout });
+      this.pending.set(id, { resolve: (value) => {
+        if (category) this.diagnostic(metadata('info', 'finished'));
+        resolve(value as T);
+      }, reject: (error) => {
+        if (category) this.diagnostic(metadata('error', 'failed'));
+        reject(error);
+      }, timeout });
       try { this.child.postMessage({ id, call }); }
       catch {
         this.pending.delete(id);

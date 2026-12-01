@@ -86,7 +86,7 @@ export function HostTree({ connecting, appVersion, navigate, connectHost, openHo
               </button>
             </div>
             : <div className={styles.sectionLabel}>{section.label}</div>}
-          {open && section.conversations.map((item) => <button key={item.id} className={`${styles.leaf} ${selected === item.id ? styles.selected : ''}`}
+          {open && section.conversations.map((item) => <button key={item.id} className={`${styles.leaf} ${section.host ? styles.nestedLeaf : ''} ${selected === item.id ? styles.selected : ''}`}
             onContextMenu={(event) => openContextMenu(event, conversationActions(item), `${item.goal} 对话操作`)}
             onClick={() => navigate(() => useUi.getState().selectConversation(item.id))}>
             <StatusDot active={WORKING_STATUSES.has(item.status)} />

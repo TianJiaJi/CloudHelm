@@ -10,6 +10,7 @@ import { Icon, statusLabel } from './ui-helpers.js';
 import { AnchoredMenu } from './anchored-menu.js';
 import { MenuEntryList, openContextMenu, type ContextMenuEntry } from './context-menu.js';
 import { WorkspaceSlot } from './workspace-dock.js';
+import { isDockedPageTab, workspaceTabLabel } from './workspace-selection.js';
 import { conversationHostKey, hostLineage } from './host-lineage.js';
 import type { LayoutProps } from './layout-props.js';
 import { Badge, Button, PanelSurface, StatusDot } from './ui/index.js';
@@ -39,9 +40,7 @@ export function SshLayout({ connecting, appVersion, navigate, connectHost, disco
   const groups = [...new Set(visibleHosts.map((host) => host.group?.trim() || ''))].sort((a, b) => a && b ? a.localeCompare(b) : a ? -1 : b ? 1 : 0);
 
   function tabLabel(tab: WorkspaceTab): string {
-    if (tab.kind === 'files') return `${hostName(tab.hostId)} · 文件`;
-    if (tab.kind === 'file-editor') return tab.file.path.split('/').at(-1) ?? tab.file.path;
-    if (tab.kind === 'report') return 'AI 对话详情';
+    if (tab.kind !== 'terminal') return workspaceTabLabel(tab, snapshot, hostName);
     const terminal = terminals[tab.terminalId];
     return `${hostName(tab.hostId)}${terminal && snapshot ? ` · ${terminalPresentation(terminal, snapshot).label}` : ''}`;
   }
@@ -104,7 +103,7 @@ export function SshLayout({ connecting, appVersion, navigate, connectHost, disco
         </>}
         <WorkspaceSlot id="ssh-terminal" />
       </div>
-      <WorkspaceSlot id="ssh-page" hidden={settingsOpen || (activeTab?.kind !== 'files' && activeTab?.kind !== 'report')} />
+      <WorkspaceSlot id="ssh-page" hidden={settingsOpen || !(activeTab && isDockedPageTab(activeTab))} />
       <WorkspaceSlot id="ssh-editor" hidden={settingsOpen || activeTab?.kind !== 'file-editor'} />
       {!settingsOpen && !activeTab && <div className={styles.empty}>
         <div className={styles.terminalArt} aria-hidden="true"><span className={styles.emptyGlyph}><Icon name="terminal" size={38} /></span></div>

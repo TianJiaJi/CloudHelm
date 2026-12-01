@@ -1,13 +1,17 @@
 import { useUi } from './store.js';
 import { DockedSurface } from './workspace-dock.js';
-import { drawerTab } from './workspace-selection.js';
+import { drawerTab, isDockedPageTab } from './workspace-selection.js';
 import { TerminalView } from './terminal-view.js';
 import { ReportPage } from './workspace-pages.js';
 import { FilesPage } from './files-page.js';
 import { RemoteFileEditor } from './remote-file-editor.js';
 import { StreamArea } from './stream-area.js';
+import { SubagentMonitor } from './subagent-monitor.js';
+import { subagentRecordIsLive } from './subagent-live.js';
+import { SideChatWindow } from './side-chat-window.js';
 import { ModelSettingsDialog } from './model-settings.js';
 import type { LayoutProps } from './layout-props.js';
+import panelStyles from './agent-panel.module.css';
 import styles from './workspace-dock.module.css';
 
 type SurfaceProps = Pick<LayoutProps, 'connectHost' | 'quoteTerminal' | 'setError' | 'closeTab'> & {
@@ -20,7 +24,7 @@ type SurfaceProps = Pick<LayoutProps, 'connectHost' | 'quoteTerminal' | 'setErro
 
 export function WorkspaceSurfaces({ connectHost, quoteTerminal, setError, reportTerminal, reportConversationError,
   hiddenInputs, openInput, registerNavigationGuard, closeTab }: SurfaceProps): React.JSX.Element {
-  const { layoutMode, tabs, terminals, activeTabId, snapshot, activeHostId, selectedConversationId, settingsOpen, settingsSection, drawerOpen, agentPanelOpen } = useUi();
+  const { layoutMode, tabs, terminals, activeTabId, activeAuxTabId, snapshot, activeHostId, selectedConversationId, settingsOpen, settingsSection, drawerOpen, agentPanelOpen } = useUi();
   const activeTerminalId = layoutMode === 'agent' ? (drawerOpen ? drawerTab(tabs, activeTabId)?.id : undefined) : activeTabId;
   const host = snapshot?.hosts.find((item) => item.id === activeHostId);
   const conversation = snapshot?.conversations.find((item) => item.id === selectedConversationId);
@@ -33,13 +37,17 @@ export function WorkspaceSurfaces({ connectHost, quoteTerminal, setError, report
     </DockedSurface>
     <DockedSurface slot={`${layoutMode}-page`}>
       {tabs.map((tab) => {
-        if (tab.kind !== 'files' && tab.kind !== 'report') return null;
-        const visible = !settingsOpen && tab.id === activeTabId;
+        if (!isDockedPageTab(tab)) return null;
+        const visible = !settingsOpen && tab.id === (layoutMode === 'agent' ? activeAuxTabId : activeTabId);
         const task = tab.kind === 'report' ? snapshot?.conversations.find((item) => item.id === tab.conversationId) : undefined;
-        return <div className={styles.surface} key={tab.id} hidden={!visible}>
+        return <div className={`${styles.surface}${tab.kind === 'side-chat' ? ` ${panelStyles.panel}` : ''}`} key={tab.id} hidden={!visible}>
           {tab.kind === 'files' ? <FilesPage hostId={tab.hostId} host={snapshot?.hosts.find((item) => item.id === tab.hostId)?.label ?? tab.hostId}
             report={setError} visible={visible} />
-            : task && <ReportPage conversation={task} operations={snapshot?.operations.filter((item) => item.taskId === task.id) ?? []} report={setError} />}
+            : tab.kind === 'report' ? task && <ReportPage conversation={task} operations={snapshot?.operations.filter((item) => item.taskId === task.id) ?? []}
+              messages={snapshot?.messages ?? []} selectedConversationId={selectedConversationId} report={setError} />
+            : tab.kind === 'subagents' ? <SubagentMonitor records={(snapshot?.subagentAgents ?? []).filter(subagentRecordIsLive)}
+              actions={snapshot?.subagentActions ?? {}} report={setError} />
+            : snapshot && <SideChatWindow tab={tab} snapshot={snapshot} report={setError} openInput={openInput} hiddenInputs={hiddenInputs} visible={visible} />}
         </div>;
       })}
     </DockedSurface>

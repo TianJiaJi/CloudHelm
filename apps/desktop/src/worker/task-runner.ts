@@ -188,7 +188,7 @@ export class TaskRunner {
       hostExists: (hostId) => this.hosts.some((host) => host.id === hostId),
       localScopes: () => this.task.localScopes ?? [],
       downloadDirectory: () => this.storage ? `${this.storage.directory.replace(/[\\/]+$/u, '')}/downloads` : undefined,
-      resources: () => this.subagentResourcesProvider?.().resources ?? EMPTY_SUBAGENT_RESOURCES,
+      resources: () => this.currentResources(),
       event: (event) => this.signals.event(event),
       parentTurnActive: () => this.agent?.isStreaming === true,
       diagnostic: (event) => this.diagnostic(event),
@@ -241,12 +241,19 @@ export class TaskRunner {
 
   /** W4: shared resource snapshot getters — one provider feeds subagents, the
    *  skills index and the direct-MCP prompt context alike. */
+  private selectedSkills: readonly string[] = [];
+  private currentResources(): SubagentResourceSnapshot {
+    const resources = this.subagentResourcesProvider?.().resources ?? EMPTY_SUBAGENT_RESOURCES;
+    const selected = this.task.mcpConnectorIds;
+    return { mcpServers: selected === undefined ? resources.mcpServers : resources.mcpServers.filter(({ id }) => selected.includes(id)),
+      skills: resources.skills.filter(({ id, disableModelInvocation }) => !disableModelInvocation || this.selectedSkills.includes(id)) };
+  }
   private currentSkills(): SubagentSkillDocument[] {
-    return this.subagentResourcesProvider?.().resources.skills ?? [];
+    return this.currentResources().skills;
   }
   private mcpPromptContext(): McpPromptContext {
     const current = this.subagentResourcesProvider?.();
-    return { direct: current?.mainAgentMcp === true, servers: current?.resources.mcpServers ?? [] };
+    return { direct: current?.mainAgentMcp === true, servers: this.currentResources().mcpServers };
   }
 
   private async initializeSession(thinkingLevel?: import('@cloudhelm/core').ThinkingLevel): Promise<void> {
@@ -361,6 +368,7 @@ export class TaskRunner {
   async start(restored = false, thinkingLevel?: import('@cloudhelm/core').ThinkingLevel, document?: import('@cloudhelm/core').MessageDocument, initialMessage?: string, intent?: string): Promise<void> {
     const version = this.controlVersion;
     if (!restored) this.setStatus('running');
+    this.selectedSkills = restored ? [] : document?.skills?.map(({ id }) => id) ?? [];
     await this.initializeSession(thinkingLevel);
     if (!this.agent) throw new Error('对话初始化未完成');
     const interrupted = version !== this.controlVersion;
@@ -372,7 +380,7 @@ export class TaskRunner {
       if (this.status === 'running') this.finishRun();
     } catch (error) {
       if (this.status === 'running') this.setStatus('failed', error instanceof Error ? error.message : String(error), 'model');
-    }
+    } finally { this.selectedSkills = []; }
   }
 
   answerClarification(id: string, answers: unknown): void { this.intents.answerClarification(id, answers); }
@@ -420,11 +428,12 @@ export class TaskRunner {
   private async continueWithMessage(agent: ConversationSession, text: string, document?: import('@cloudhelm/core').MessageDocument): Promise<void> {
     try {
       await this.recovery.recoveryPreamble(agent);
+      this.selectedSkills = document?.skills?.map(({ id }) => id) ?? [];
       await agent.prompt(text, document);
       if (this.status === 'running') this.finishRun();
     } catch (error) {
       if (this.status === 'running') this.setStatus('failed', error instanceof Error ? error.message : String(error), 'model');
-    }
+    } finally { this.selectedSkills = []; }
   }
 
   pause(): void {

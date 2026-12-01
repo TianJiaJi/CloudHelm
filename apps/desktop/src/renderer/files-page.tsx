@@ -6,7 +6,13 @@ import { copyEntries, copyText } from './clipboard.js';
 import { Button, Icon, Pill } from './ui/index.js';
 import { AnchoredMenu } from './anchored-menu.js';
 import { useMenuAnchor } from './composer-controls.js';
+import { BINDABLE_ACTIONS, bindingFromEvent, formatBinding, isMacPlatform, resolveDefaultBinding } from './shortcuts.js';
+import { useShortcuts } from './shortcut-store.js';
 import styles from './files-page.module.css';
+
+const fileBindings = { 'copy-path': 'mod+shift+c', 'copy-name': 'mod+c', open: 'enter', move: 'f2',
+  delete: 'delete', download: 'mod+shift+d' } as const;
+type FileAction = keyof typeof fileBindings;
 
 type RemoteEntry = Awaited<ReturnType<typeof window.cloudhelm.listRemote>>[number];
 const unavailableLabel: Record<ManualFileUnavailableReason, string> = {
@@ -27,6 +33,18 @@ function sizeLabel(bytes: number): string {
 }
 
 export function FilesPage({ hostId, host, report, visible }: { hostId: string; host: string; visible: boolean; report(error: string): void }): React.JSX.Element {
+  const mac = isMacPlatform();
+  const shortcutSettings = useShortcuts();
+  const blockedShortcuts = new Set(shortcutSettings.enabled ? BINDABLE_ACTIONS
+    .filter(({ scope }) => scope === 'global').map(({ id }) => shortcutSettings.bindings[id]) : []);
+  const fileBinding = (id: FileAction): string | undefined => {
+    const binding = resolveDefaultBinding(fileBindings[id], mac);
+    return blockedShortcuts.has(binding) ? undefined : binding;
+  };
+  const shortcutHint = (id: FileAction): string | undefined => {
+    const binding = fileBinding(id);
+    return binding ? formatBinding(binding, mac) : undefined;
+  };
   const config = useUi((state) => state.snapshot?.hosts.find((item) => item.id === hostId));
   const settings = config?.connection;
   const cwd = useUi((state) => Object.values(state.terminals).filter((terminal) => terminal.hostId === hostId && !terminal.taskId && terminal.state === 'human' && terminal.cwd)
@@ -155,16 +173,20 @@ export function FilesPage({ hostId, host, report, visible }: { hostId: string; h
   }
   function fileMenu(file: RemoteEntry): ContextMenuEntry[] {
     const full = append(path, file.name);
-    const items: ContextMenuEntry[] = [...copyEntries('复制完整路径', full),
-      { id: 'copy-name', label: '复制文件名', icon: 'copy', run: () => void copyText(file.name) }];
+    const copy = (value: string) => void copyText(value).then((ok) => { if (!ok) report('无法访问剪贴板，请重试。'); });
+    const items: ContextMenuEntry[] = [
+      { id: 'copy-path', label: '复制完整路径', icon: 'copy', hint: shortcutHint('copy-path'), run: () => copy(full) },
+      { id: 'copy-name', label: '复制文件名', icon: 'copy', hint: shortcutHint('copy-name'), run: () => copy(file.name) }];
     if (fileReady) items.push({ id: 'd1', separator: true },
-      { id: 'open', label: file.isDirectory ? '进入目录' : '打开文本文件', icon: file.isDirectory ? 'folder' : 'file',
+      { id: 'open', label: file.isDirectory ? '进入目录' : '打开文本文件', icon: file.isDirectory ? 'folder' : 'file', hint: shortcutHint('open'),
         run: () => file.isDirectory ? navigate(full) : openFile(full) },
-      { id: 'move', label: '移动或重命名', run: () => setAction({ kind: 'move', source: full, value: file.name }) },
-      { id: 'delete', label: '删除', danger: true, run: () => void runFile(async () => {
+      { id: 'move', label: '移动或重命名', icon: 'edit', hint: shortcutHint('move'),
+        run: () => setAction({ kind: 'move', source: full, value: file.name }) });
+    if (fileReady && !file.isDirectory) items.push({ id: 'download', label: '下载到本地', icon: 'download', hint: shortcutHint('download'), run: () => download(full) });
+    if (fileReady) items.push({ id: 'd2', separator: true },
+      { id: 'delete', label: '删除', icon: 'trash', hint: shortcutHint('delete'), danger: true, run: () => void runFile(async () => {
         if (await window.cloudhelm.changeManualFile({ kind: 'delete', hostId, path: full })) refreshFiles();
       }) });
-    if (fileReady && !file.isDirectory) items.push({ id: 'download', label: '下载到本地', icon: 'arrow', run: () => download(full) });
     return items;
   }
   return <section className={styles.page} aria-labelledby={heading}>
@@ -220,7 +242,16 @@ export function FilesPage({ hostId, host, report, visible }: { hostId: string; h
         const open = () => file.isDirectory ? navigate(append(path, file.name)) : openFile(append(path, file.name));
         return <button className={styles.row} type="button" key={file.name} disabled={!fileReady} aria-pressed={file.name === selectedName}
           onClick={() => setSelectedName(file.name)} onContextMenu={(event) => { setSelectedName(file.name); menu(event); }} onDoubleClick={open}
-          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); open(); } }}>{content}</button>;
+          onKeyDown={(event) => {
+            if (event.defaultPrevented || event.nativeEvent.isComposing || event.repeat) return;
+            const unmodified = !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey;
+            const binding = bindingFromEvent(event) ?? (unmodified ? event.key.toLowerCase() : undefined);
+            if (!binding) return;
+            const action = fileMenu(file).find((entry) => !('separator' in entry)
+              && Object.hasOwn(fileBindings, entry.id) && binding === fileBinding(entry.id as FileAction));
+            if (!action || 'separator' in action) return;
+            event.preventDefault(); event.stopPropagation(); setSelectedName(file.name); action.run();
+          }}>{content}</button>;
       }) : <p>{watchFailed ? '无法读取此目录。' : query ? '当前目录没有匹配项。' : '这个目录是空的。'}</p>}
     </div>
     <footer className={styles.summary}><span>{entries.length} 项</span>{selected && <span title={selected.name}>已选：{selected.name}</span>}

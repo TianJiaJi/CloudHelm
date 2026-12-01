@@ -1,4 +1,6 @@
 .elapsed { flex: none; color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.sideOpen { display: inline-flex; align-items: center; padding: 1px 5px; border-radius: 6px; color: var(--muted); }
+.sideOpen:hover { background: var(--accentSoft); color: var(--text); }
 .kill { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; padding: 1px 7px; border-radius: 6px; color: var(--warning); font-size: 11px; }
 .kill:hover { background: var(--accentSoft); color: var(--text); }
 .killConfirm { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text); }

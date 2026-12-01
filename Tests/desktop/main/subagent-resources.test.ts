@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SqliteStore } from '@cloudhelm/adapters';
+import { validateSubagentResources } from '@cloudhelm/core';
 import { subagentResourceSnapshot } from '../../../apps/desktop/src/main/subagent-resources.js';
 import { McpSettingsAuthority } from '../../../apps/desktop/src/main/mcp-settings.js';
 import { writePersonalSkill } from '../../../apps/desktop/src/main/skill-drafts.js';
@@ -11,14 +12,20 @@ beforeEach(() => { store = new SqliteStore(':memory:'); });
 afterEach(() => store.close());
 
 describe('subagent resource snapshot', () => {
-  it('includes only enabled MCP connectors, reduced to id, label and the kind-bound target', async () => {
-    const authority = new McpSettingsAuthority(store, async () => []);
+  it('includes only ready MCP connectors and the reviewed tool digest', async () => {
+    const authority = new McpSettingsAuthority(store, async () => [{ name: 'readDocs', inputSchema: { type: 'object' },
+      readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true }]);
     const [docs] = await authority.update({ kind: 'add', draft: { label: 'Docs', kind: 'http', url: 'https://docs.example.com/mcp' } });
     await authority.update({ kind: 'add', draft: { label: 'Hidden', kind: 'http', url: 'https://hidden.example.com/mcp' } });
     await authority.update({ kind: 'add', draft: { label: 'Runner', kind: 'stdio', command: 'npx', args: ['-y', 'docs-mcp'] } });
     await authority.update({ kind: 'enabled', id: docs!.id, enabled: true });
+    expect(subagentResourceSnapshot(store).mcpServers).toEqual([]);
+    const tested = (await authority.update({ kind: 'discover', id: docs!.id })).find(({ id }) => id === docs!.id)!;
+    const { name, digest } = tested.tools[0]!;
+    await authority.update({ kind: 'allow', id: docs!.id, name, digest, enabled: true });
     const snapshot = subagentResourceSnapshot(store);
-    expect(snapshot.mcpServers).toEqual([{ id: docs!.id, label: 'Docs', kind: 'http', url: 'https://docs.example.com/mcp' }]);
+    expect(snapshot.mcpServers).toEqual([{ id: docs!.id, label: 'Docs', kind: 'http', url: 'https://docs.example.com/mcp',
+      toolApprovals: [{ name, digest }] }]);
   });
 
   it('carries the enabled bundled catalog plus published personal skills', () => {
@@ -49,9 +56,25 @@ describe('subagent resource snapshot', () => {
     expect(ids).not.toContain('night-audit');
   });
 
+  it('keeps all bundled and 48 personal skills within the validated runtime snapshot', () => {
+    for (let index = 0; index < 48; index++) {
+      writePersonalSkill(store, { id: `personal-${index}`, description: 'A personal workflow', body: 'Follow the user request.' }, () => false);
+    }
+    const snapshot = subagentResourceSnapshot(store);
+    expect(snapshot.skills).toHaveLength(58);
+    expect(() => validateSubagentResources(snapshot)).not.toThrow();
+    const bundled = listSkills(store).filter(({ source }) => !source);
+    expect(bundled).toHaveLength(10);
+    expect(bundled.every(({ enabled }) => enabled)).toBe(true);
+    const health = bundled.find(({ id }) => id === 'host-health-check')!;
+    setSkillEnabled(store, health, false);
+    expect(subagentResourceSnapshot(store).skills.some(({ id }) => id === health.id)).toBe(false);
+  });
+
   it('returns no MCP servers and the default enabled catalog before any configuration', () => {
     const snapshot = subagentResourceSnapshot(store);
     expect(snapshot.mcpServers).toEqual([]);
-    expect(snapshot.skills.map((skill) => skill.id).sort()).toEqual(['change-safety', 'delegation-playbook', 'incident-discipline', 'tool-combination']);
+    expect(snapshot.skills.map((skill) => skill.id).sort()).toEqual(['change-safety', 'delegation-playbook', 'docker-troubleshooting', 'evidence-driven-debugging',
+      'host-health-check', 'incident-discipline', 'network-https-diagnosis', 'server-security-review', 'service-deployment', 'tool-combination']);
   });
 });

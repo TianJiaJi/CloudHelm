@@ -16,6 +16,7 @@ export * from './pi-mcp-discovery.js';
 export * from './mcp-public-fetch.js';
 export * from './mcp-config-import.js';
 export * from './skill-import.js';
+export * from './skill-package.js';
 export * from './shell-integration.js';
 export * from './terminal-codec.js';
 export * from './terminal-screen.js';

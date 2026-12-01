@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SqliteStore, type DiscoveredMcpTool, type McpDiscoveryTarget } from '@cloudhelm/adapters';
-import { electronMcpSecretsCodec, McpSettingsAuthority, type McpSecretsCodec } from '../../../apps/desktop/src/main/mcp-settings.js';
+import { electronMcpSecretsCodec, McpSettingsAuthority, validateMcpSelection, type McpSecretsCodec } from '../../../apps/desktop/src/main/mcp-settings.js';
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() } }));
 const httpDraft = { label: 'Docs', kind: 'http', url: 'https://docs.example.com/mcp' } as const;
@@ -44,9 +44,12 @@ describe('MCP settings authority', () => {
     expect(JSON.stringify(store.get('mcp-connectors', runner!.id))).not.toContain('secret-value');
     expect(JSON.parse(values.get(runner!.id) ?? '{}')).toEqual({ TOKEN: 'secret-value' });
     await authority.update({ kind: 'enabled', id: runner!.id, enabled: true });
+    expect(authority.snapshotServers()).toEqual([]);
+    const [tested] = await authority.update({ kind: 'discover', id: runner!.id });
+    const { name, digest } = tested!.tools[0]!;
+    await authority.update({ kind: 'allow', id: runner!.id, name, digest, enabled: true });
     expect(authority.snapshotServers()).toEqual([{ id: runner!.id, label: 'Runner', kind: 'stdio', command: 'npx',
-      args: ['-y', 'docs-mcp'], env: { TOKEN: 'secret-value' }, cwd: 'C:\\tmp' }]);
-    await authority.update({ kind: 'discover', id: runner!.id });
+      args: ['-y', 'docs-mcp'], env: { TOKEN: 'secret-value' }, cwd: 'C:\\tmp', toolApprovals: [{ name, digest }] }]);
     expect(lookup.mock.calls[0]![0]).toEqual({ kind: 'stdio', command: 'npx', args: ['-y', 'docs-mcp'],
       env: { TOKEN: 'secret-value' }, cwd: 'C:\\tmp' });
     const web = (await authority.update({ kind: 'add', draft: { label: 'Web', kind: 'http',
@@ -56,8 +59,10 @@ describe('MCP settings authority', () => {
     expect(web).not.toHaveProperty('headers');
     expect(JSON.stringify(store.get('mcp-connectors', web.id))).not.toContain('header-secret');
     await authority.update({ kind: 'enabled', id: web!.id, enabled: true });
-    expect(authority.snapshotServers()).toContainEqual({ id: web!.id, label: 'Web', kind: 'http',
-      url: 'http://localhost:3333/mcp', headers: { 'X-Api-Key': 'header-secret' } });
+    const discoveredWeb = (await authority.update({ kind: 'discover', id: web.id })).find(({ id }) => id === web.id)!;
+    await authority.update({ kind: 'allow', id: web.id, name, digest: discoveredWeb.tools[0]!.digest, enabled: true });
+    expect(authority.snapshotServers()).toContainEqual({ id: web.id, label: 'Web', kind: 'http',
+      url: 'http://localhost:3333/mcp', headers: { 'X-Api-Key': 'header-secret' }, toolApprovals: [{ name, digest }] });
     await authority.update({ kind: 'remove', id: runner!.id });
     expect(values.has(runner!.id)).toBe(false); // secrets cleared with the connector
     expect(store.get('mcp-connectors', runner!.id)).toBeUndefined();
@@ -103,6 +108,24 @@ describe('MCP settings authority', () => {
     expect(authority.list()).toEqual([]);
   });
 
+  it('only accepts ready connectors for manual selection and excludes a failed retest', async () => {
+    const lookup = vi.fn(async () => [search]);
+    const authority = new McpSettingsAuthority(store, lookup);
+    const [connector] = await authority.update({ kind: 'add', draft: { ...httpDraft, enabled: true } });
+    const id = connector!.id;
+    expect(() => validateMcpSelection([id], authority.snapshotServers())).toThrow('不再可用');
+    expect(validateMcpSelection([], authority.snapshotServers())).toEqual([]);
+    const [tested] = await authority.update({ kind: 'discover', id });
+    await authority.update({ kind: 'allow', id, name: 'search', digest: tested!.tools[0]!.digest, enabled: true });
+    expect(authority.list()[0]).toMatchObject({ availableForConversation: true });
+    expect(validateMcpSelection([id], authority.snapshotServers())).toEqual([id]);
+    expect(() => validateMcpSelection([id, id], authority.snapshotServers())).toThrow('不再可用');
+    lookup.mockRejectedValueOnce(new Error('unreachable'));
+    await expect(authority.update({ kind: 'discover', id })).rejects.toThrow('无法发现');
+    expect(authority.list()[0]).toMatchObject({ testFailed: true });
+    expect(authority.snapshotServers()).toEqual([]);
+  });
+
   it('validates drafts before storing anything', async () => {
     const authority = new McpSettingsAuthority(store, async () => []);
     await expect(authority.update({ kind: 'add', draft: { label: '', kind: 'http', url: 'https://x.example.com/mcp' } }))
@@ -141,16 +164,16 @@ describe('MCP settings authority', () => {
     const authority = new McpSettingsAuthority(store, async () => []);
     expect(authority.list()).toEqual([{ id: legacyId, label: 'Legacy', kind: 'http', url: 'https://old.example.com/mcp',
       enabled: true, tools: [] }]);
-    expect(authority.snapshotServers()).toEqual([{ id: legacyId, label: 'Legacy', kind: 'http', url: 'https://old.example.com/mcp' }]);
+    expect(authority.snapshotServers()).toEqual([]);
   });
 
-  it('continues without stored values when decryption is unavailable', () => {
+  it('does not load connectors without their configured credentials', () => {
     const id = '01234567-89ab-cdef-0123-456789abcdef';
     store.put('mcp-connectors', id, { id, label: 'Runner', kind: 'stdio', command: 'npx', envNames: ['TOKEN'],
-      enabled: true, revision: 1, tools: [] });
+      enabled: true, revision: 1, tools: [{ ...search, allowed: true, digest: 'a'.repeat(64) }] });
     store.put('secrets', `mcp-connector:${id}`, 'opaque-ciphertext');
     const authority = new McpSettingsAuthority(store, async () => []);
-    expect(authority.snapshotServers()).toEqual([{ id, label: 'Runner', kind: 'stdio', command: 'npx' }]); // env dropped, not fatal
+    expect(authority.snapshotServers()).toEqual([]);
   });
 });
 

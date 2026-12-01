@@ -1,7 +1,8 @@
 import { redactOutput } from './redaction.js';
 
 export interface KnowledgeFile { path: string; content: string }
-export interface KnowledgeDraft { id: string; description: string; body: string; files?: KnowledgeFile[] }
+export interface SkillInvocation { userInvocable?: boolean; disableModelInvocation?: boolean }
+export interface KnowledgeDraft extends SkillInvocation { id: string; description: string; body: string; files?: KnowledgeFile[] }
 
 /** Progressive-disclosure budgets (W2): the session prompt carries only the
  * skill index; the body travels through read_skill or a subagent workspace. */
@@ -31,17 +32,24 @@ export function validateKnowledgeDraft(value: unknown): KnowledgeDraft {
   const text = description + '\n' + body + (files.length ? '\n' + files.map((file) => `${file.path}\n${file.content}`).join('\n') : '');
   if (redactOutput(text) !== text || /\b[a-z][a-z\d+.-]*:\/\/[^\s/?#@]*(?::|%3a)[^\s/?#@]*@/iu.test(text))
     throw new Error('技能草案包含疑似凭据，请移除后再提交');
-  return files.length ? { id: input.id, description, body, files } : { id: input.id, description, body };
+  if ((input.userInvocable !== undefined && typeof input.userInvocable !== 'boolean')
+    || (input.disableModelInvocation !== undefined && typeof input.disableModelInvocation !== 'boolean'))
+    throw new Error('技能调用方式无效');
+  return { id: input.id, description, body, ...(files.length ? { files } : {}),
+    ...(input.userInvocable === false ? { userInvocable: false } : {}),
+    ...(input.disableModelInvocation === true ? { disableModelInvocation: true } : {}) };
 }
 
 /** Relative posix-like paths only: no `..`/`.` segments, no absolute paths,
  * drive letters, backslashes or control characters; nested directories such
  * as `scripts/foo/bar.py` stay allowed. */
-function validFilePath(path: string): boolean {
+export function validSkillFilePath(path: string): boolean {
   if (!path.length || path.length > SKILL_FILE_PATH_MAX || path.startsWith('/') || path.startsWith('~')
     || path.includes('\\') || /[\u0000-\u001f\u007f]/u.test(path) || /^[a-zA-Z]:/u.test(path)) return false;
-  return path.split('/').every((segment) => !!segment.length && segment !== '.' && segment !== '..'
-    && !/^[a-zA-Z]:/u.test(segment));
+  if (path.toLowerCase() === 'skill.md') return false;
+  return path.split('/').every((segment) => !!segment.length && !/[. ]$/u.test(segment)
+    && !/[<>:"|?*]/u.test(segment) && !/^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/iu.test(segment)
+    && !['.git', 'node_modules'].includes(segment.toLowerCase()));
 }
 
 function validateKnowledgeFiles(value: unknown): KnowledgeFile[] {
@@ -49,11 +57,16 @@ function validateKnowledgeFiles(value: unknown): KnowledgeFile[] {
   if (!Array.isArray(value) || !value.length || value.length > SKILL_FILES_MAX)
     throw new Error(`附属文件需要是 1–${SKILL_FILES_MAX} 个 { path, content } 项的数组`);
   let total = 0;
+  const seen = new Set<string>();
   return value.map((item) => {
     if (!item || typeof item !== 'object') throw new Error('附属文件项无效');
     const file = item as Partial<KnowledgeFile>;
-    if (typeof file.path !== 'string' || !validFilePath(file.path)) throw new Error(`附属文件路径无效：${String(file.path)}`);
+    if (typeof file.path !== 'string' || !validSkillFilePath(file.path)) throw new Error(`附属文件路径无效：${String(file.path)}`);
     if (typeof file.content !== 'string') throw new Error(`附属文件 ${file.path} 内容无效`);
+    const key = file.path.normalize('NFC').toLowerCase();
+    if (seen.has(key) || [...seen].some((other) => other.startsWith(`${key}/`) || key.startsWith(`${other}/`)))
+      throw new Error(`附属文件路径重复或冲突：${file.path}`);
+    seen.add(key);
     const content = file.content.replace(/\r\n/gu, '\n');
     const bytes = new TextEncoder().encode(content).byteLength;
     total += bytes;

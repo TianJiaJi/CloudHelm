@@ -163,6 +163,15 @@ async function exerciseNavigation() {
   await row.click();
   assert.equal(await row.getAttribute('aria-pressed'), 'true');
   assert.equal(await page.getByRole('region', { name: '远程文件编辑器' }).count(), 0, 'single click only selects');
+  await row.click({ button: 'right' });
+  const fileMenu = page.getByRole('menu', { name: 'README.md 文件操作' });
+  const rename = fileMenu.getByRole('menuitem', { name: /移动或重命名/u });
+  await rename.locator('svg').waitFor();
+  assert.equal(await rename.locator('kbd').innerText(), 'F2');
+  await page.keyboard.press('Escape');
+  await row.press('F2');
+  await explorer.getByRole('textbox', { name: '目标路径或新名称' }).waitFor();
+  await explorer.getByRole('button', { name: '取消', exact: true }).click();
   await row.dblclick();
   const editor = page.getByRole('region', { name: '远程文件编辑器' });
   const fileTab = page.getByRole('button', { name: /^README\.md/u });
@@ -210,6 +219,7 @@ async function exerciseNavigation() {
   await page.getByRole('heading', { name: '模型设置', exact: true }).waitFor();
   await screenshot('settings.png');
   assert.equal(await page.getByRole('textbox', { name: '给 AI 的消息' }).count(), 0);
+  await page.getByRole('tab', { name: '软件设置' }).click();
   await page.getByRole('tab', { name: 'AI 审核' }).click();
   const reviewTrigger = page.getByRole('button', { name: /审核模型 当前对话模型/ });
   await reviewTrigger.click();
@@ -231,6 +241,7 @@ async function exerciseNavigation() {
   assert.match(await page.getByRole('button', { name: '审核模型 Jev' }).innerText(), /Jev/u);
   await page.getByRole('button', { name: '审核模型 Jev' }).click();
   await page.getByRole('menu', { name: '审核模型' }).getByRole('menuitem', { name: '当前对话模型（默认）' }).click();
+  await page.getByRole('tab', { name: '模型', exact: true }).click();
   await page.getByRole('tab', { name: 'API Key' }).click();
   await page.locator('#model-base-url').fill('https://proxy.example.com/v1');
   await page.getByRole('button', { name: '生产服务器 · 人工 · 已绑定', exact: true }).click();
@@ -280,7 +291,7 @@ async function exerciseAsyncErrors() {
   await page.getByText('模型身份验证未通过', { exact: true }).waitFor();
   await page.getByText('查看错误详情', { exact: true }).click();
   assert.equal((await page.locator('body').textContent()).includes('history-secret-never-render'), false);
-  await page.getByRole('button', { name: '查看对话记录', exact: true }).click();
+  await page.getByRole('button', { name: '查看执行详情', exact: true }).click();
   assert.equal(await page.getByRole('alertdialog').count(), 0);
   assert.equal((await page.locator('body').textContent()).includes('history-secret-never-render'), false);
   // A newly delivered failure of the running conversation does notify the user.

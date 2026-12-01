@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import type { SubagentMcpServer, SubagentSkillDocument } from '@cloudhelm/core';
 import { createMcpExtension, type ExtensionFactory, type McpServerEntry, type McpTransportFactory } from '@earendil-works/pi-coding-agent';
 import { StdioTransport, StreamableHttpTransport } from '@earendil-works/pi-mcp';
+import { approvedMcpTransport } from './pi-mcp-approved-transport.js';
 
 /** v1.5 P8 subagent resource assembly: enabled MCP settings servers join the
  * session through the pi MCP extension, published skills are materialized as
@@ -58,7 +59,10 @@ export function subagentMcpExtension(servers: readonly SubagentMcpServer[]): Ext
   if (!servers.length) return undefined;
   return createMcpExtension({
     loadConfig: () => ({ servers: subagentMcpEntries(servers), errors: [], autoEnableCodemode: false }),
-    createTransport: subagentMcpTransportFactory,
+    createTransport: (entry, cwd, auth) => {
+      const transport = subagentMcpTransportFactory(entry, cwd, auth);
+      return approvedMcpTransport(transport, servers.find(({ id }) => id === entry.name)?.toolApprovals ?? []);
+    },
     startupWaitMs: SUBAGENT_MCP_STARTUP_WAIT_MS
   });
 }
@@ -89,5 +93,5 @@ export async function materializeSubagentSkills(workspaceDirectory: string,
 }
 
 function skillDocument(skill: SubagentSkillDocument): string {
-  return `---\nname: ${skill.id}\ndescription: ${skill.description}\n---\n${skill.body}\n`;
+  return `---\nname: ${skill.id}\ndescription: ${JSON.stringify(skill.description)}\n${skill.userInvocable === false ? 'user-invocable: false\n' : ''}---\n${skill.body}\n`;
 }

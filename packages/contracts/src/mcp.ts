@@ -19,6 +19,9 @@ export interface McpStdioConnectorView {
   envNames?: string[];
   cwd?: string;
   enabled: boolean;
+  availableForConversation?: boolean;
+  testedAt?: number;
+  testFailed?: boolean;
   tools: McpToolView[];
 }
 
@@ -30,6 +33,9 @@ export interface McpHttpConnectorView {
   /** Header names only; values live in the encrypted secret store. */
   headerNames?: string[];
   enabled: boolean;
+  availableForConversation?: boolean;
+  testedAt?: number;
+  testFailed?: boolean;
   tools: McpToolView[];
 }
 

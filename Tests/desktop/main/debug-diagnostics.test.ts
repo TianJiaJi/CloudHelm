@@ -16,6 +16,19 @@ describe('session diagnostics', () => {
     expect(diagnostics.control('clear').events).toEqual([]);
   });
 
+  it('connects reproduction markers and UUIDs without exposing command or error prose', () => {
+    const diagnostics = new DebugDiagnostics('enforced');
+    const taskId = '01234567-89ab-cdef-0123-456789abcdef';
+    diagnostics.control('capture');
+    diagnostics.control('buffer-500');
+    diagnostics.control('mark');
+    diagnostics.write({ event: 'sftp.manual-file-download', taskId, requestId: 'not-an-id',
+      errorCode: 'read-failed', status: 'failed', error: 'server address', command: 'private command', durationMs: 15 });
+    expect(diagnostics.control('status')).toMatchObject({ capacity: 500, captureStartedAt: expect.any(String),
+      events: [expect.objectContaining({ event: 'capture.start' }), expect.objectContaining({ event: 'capture.reproduction' }),
+        { time: expect.any(String), event: 'sftp.manual-file-download', taskId, level: 'debug', errorCode: 'read-failed', status: 'failed', durationMs: 15 }] });
+  });
+
   it('bounds retention and rejects invalid event names', () => {
     const diagnostics = new DebugDiagnostics('unreviewed-launch');
     diagnostics.control('start');

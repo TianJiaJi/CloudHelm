@@ -28,7 +28,7 @@ export function mcpToolDigest(tool: DiscoveredMcpTool): string {
     tool.destructiveHint, tool.idempotentHint, tool.openWorldHint, tool.inputSchema])).digest('hex');
 }
 
-function projectTool(value: unknown): DiscoveredMcpTool {
+export function projectMcpTool(value: unknown): DiscoveredMcpTool {
   if (!value || typeof value !== 'object') throw new Error('MCP 工具声明无效');
   const tool = value as Record<string, unknown>;
   if (typeof tool.name !== 'string' || !/^[\w.-]{1,128}$/u.test(tool.name)
@@ -136,7 +136,7 @@ async function listTools(client: McpClient, deadline: AbortSignal): Promise<Disc
     const value = await client.request<{ tools?: unknown; nextCursor?: unknown }>('tools/list', cursor ? { cursor } : undefined, { signal: deadline });
     if (!value || !Array.isArray(value.tools) || result.size + value.tools.length > MAX_TOOLS) throw new Error('MCP 工具目录无效或超出上限');
     for (const item of value.tools) {
-      const tool = projectTool(item);
+      const tool = projectMcpTool(item);
       if (result.has(tool.name)) throw new Error('MCP 工具重名');
       result.set(tool.name, tool);
     }

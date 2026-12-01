@@ -38,13 +38,14 @@ export function AgentLayout({ connecting, appVersion, navigate, connectHost, dis
             : <Pill className={styles.topbarPill} title="当前对话的权限档位；切换请使用输入框的权限选择">{reviewLabel[conversation?.reviewModesByHost?.[activeHost.id] ?? activeHost.defaultMode]}</Pill>)}
           {conversation && <small className={styles.topbarMeta}>{statusLabel[conversation.status]}</small>}
           {conversation && <button type="button" title="查看执行详情" onClick={() => useUi.getState().openReport(conversation.id)}><Icon name="plan" size={13} />详情</button>}
+          <button type="button" title="打开旁路对话，在右侧临时窗口中单独进行" onClick={() => useUi.getState().openSideChat(null)}><Icon name="chat" size={13} />旁路</button>
           <button aria-pressed={drawerOpen} onClick={() => useUi.getState().toggleDrawer()}><Icon name="terminal" size={14} />终端</button>
         </header>
-        <AgentPageTabs closeTab={closeTab} navigate={navigate} />
+        <AgentPageTabs scope="middle" closeTab={closeTab} navigate={navigate} />
         <WorkspaceSlot id="agent-editor" hidden={settingsOpen || !editing} />
         <WorkspaceSlot id="agent-chat" className={`${styles.stream} ${panelStyles.panel}${!conversation ? ` ${styles.newThread}` : ''}`} hidden={settingsOpen || editing} />
       </PanelSurface>
-      <AuxPanel />
+      <AuxPanel closeTab={closeTab} navigate={navigate} />
     </div>
     <TerminalDrawer hidden={settingsOpen || !drawerOpen} quoteTerminal={quoteTerminal} disconnect={disconnect} closeTab={closeTab} connectHost={connectHost} reportTerminalError={reportTerminalError} />
   </div>;

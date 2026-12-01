@@ -186,24 +186,28 @@ try {
 
   // Settings appearance section: switching to light applies immediately and persists.
   await page.getByRole('button', { name: '设置' }).click();
+  await page.getByRole('tab', { name: '软件设置' }).click();
   await page.getByRole('tab', { name: '外观' }).click();
   await page.getByRole('radiogroup', { name: '外观模式' }).locator('button', { hasText: '固定使用浅色配色' }).click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   assert.equal((await lastCall('appearance')).settings.mode, 'light', '外观偏好必须持久化为 light');
   await screenshot('agent-appearance-light.png');
   assert.equal(await page.getByRole('region', { name: '调试与离线回放' }).count(), 0, '外观中不再放置调试回放');
-  await page.getByRole('tab', { name: '调试', exact: true }).click();
-  await page.getByRole('region', { name: '调试与离线回放' }).waitFor();
-  await page.getByRole('switch', { name: '记录运行诊断' }).click();
-  assert.equal((await lastCall('debug-diagnostics')).action, 'start');
-  const securityTrace = page.getByRole('switch', { name: '记录安全诊断' });
+  await page.getByRole('tab', { name: '开发调试', exact: true }).click();
+  await page.getByRole('button', { name: '开始新采集' }).click();
+  assert.equal((await lastCall('debug-diagnostics')).action, 'capture');
+  await page.getByRole('button', { name: '添加复现标记' }).click();
+  await page.getByRole('button', { name: /capture\.reproduction/u }).waitFor();
+  const securityTrace = page.getByRole('switch', { name: /安全与交互事件/u });
   await securityTrace.click();
   assert.equal((await lastCall('debug-diagnostics')).action, 'security-on');
-  await page.getByText('安全审核已启用', { exact: true }).waitFor();
+  await page.getByRole('searchbox', { name: '按事件或关联 ID 搜索' }).fill('reproduction');
+  assert.equal(await page.getByRole('button', { name: /capture\.start/u }).count(), 0);
   await screenshot('debug-settings-light.png');
   await securityTrace.click();
   assert.equal((await lastCall('debug-diagnostics')).action, 'security-off');
-  await page.getByText('安全审核已启用', { exact: true }).waitFor();
+  await page.getByRole('radio', { name: '详细回放' }).click();
+  await page.getByRole('region', { name: '调试与离线回放' }).waitFor();
   await page.getByRole('button', { name: '返回终端' }).click();
   await page.locator('span[class*="crumb"] strong', { hasText: '新对话' }).waitFor();
   await screenshot('agent-home-light.png');

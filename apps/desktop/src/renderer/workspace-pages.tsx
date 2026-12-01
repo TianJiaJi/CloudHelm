@@ -6,7 +6,7 @@ import { VerificationChecks } from './verification-checks.js';
 import { VerificationFactsCard, VerificationHistory } from './verification-facts-card.js';
 import { ReasoningContent } from './reasoning-content.js';
 import { useState } from 'react';
-import type { OperationView, TaskView } from '@cloudhelm/contracts';
+import type { AppSnapshot, OperationView, TaskView } from '@cloudhelm/contracts';
 import { capture, Icon, statusLabel } from './ui-helpers.js';
 import { useUi } from './store.js';
 import { MarkdownMessage } from './markdown-message.js';
@@ -70,14 +70,20 @@ export function VerificationCard({ conversation, report, compact = false }: { co
     {failure ? <details><summary>查看错误详情</summary><pre className={styles.outputTail}>{failure.details}</pre></details>
       : conversation.report?.access.map((address) => <code className={styles.access} key={address}>{address}</code>)}
     <div className={styles.cardActions}>
-      <Button size="compact" onClick={() => useUi.getState().openReport(conversation.id)}>{failure ? '查看对话记录' : '查看完整报告'}</Button>
+      <Button size="compact" onClick={() => useUi.getState().openReport(conversation.id)}>{failure ? '查看执行详情' : '查看完整报告'}</Button>
     </div>
   </Card>;
 }
 
-export function ReportPage({ conversation, operations, report }: { conversation: TaskView; operations: OperationView[]; report(error: string): void }): React.JSX.Element {
-  const snapshot = useUi((state) => state.snapshot);
-  const messages = snapshot?.messages.filter((message) => message.taskId === conversation.id) ?? [];
+export function ReportPage({ conversation, operations, report, messages, selectedConversationId }: {
+  conversation: TaskView; operations: OperationView[]; report(error: string): void;
+  messages: AppSnapshot['messages']; selectedConversationId: string | null;
+}): React.JSX.Element {
+  const shown = messages.filter((message) => message.taskId === conversation.id);
+  // The chat surface already renders this conversation's transcript; the report
+  // keeps it only when reviewing another conversation's full record, so the
+  // execution details never duplicate the main chat.
+  const transcript = conversation.id !== selectedConversationId;
   return <section className={styles.reportPage}>
     <div className={styles.pageHead}><div><small>AI 对话详情</small><h2>{conversation.goal}</h2></div><Pill>{statusLabel[conversation.status]}</Pill></div>
     {!conversation.report && (conversation.status === 'failed' || conversation.status === 'answered' && conversation.verificationState?.status === 'unverified') && <VerificationCard conversation={conversation} report={report} />}
@@ -88,9 +94,10 @@ export function ReportPage({ conversation, operations, report }: { conversation:
       <h3>验证证据</h3>{operations.filter((operation) => conversation.report?.evidenceOperationIds.includes(operation.id)).map((operation) => <OperationCard key={operation.id} operation={operation} report={report} />)}
     </>}
     <VerificationHistory values={conversation.verificationHistory} />
-    <h3>对话记录</h3>{messages.map((message, index) => <article className={styles.message} key={`${message.createdAt}:${index}`}
+    {transcript && <><h3>对话记录</h3>{shown.map((message, index) => <article className={styles.message} key={`${message.createdAt}:${index}`}
       onContextMenu={(event) => openContextMenu(event, copyEntries('复制文本', message.text, report), '消息操作')}>
-      <strong>{message.role === 'user' ? '你' : message.role === 'agent' ? 'CloudHelm' : '系统'}</strong>{message.role === 'agent' ? <><ReasoningContent value={message.reasoning} />{message.text && <MarkdownMessage text={message.text} />}</> : message.document ? <MessageContent document={message.document} /> : <p>{message.text}</p>}</article>)}
+      <strong>{message.role === 'user' ? '你' : message.role === 'agent' ? 'CloudHelm' : '系统'}</strong>{message.role === 'agent' ? <><ReasoningContent value={message.reasoning} />{message.text && <MarkdownMessage text={message.text} />}</> : message.document ? <MessageContent document={message.document} /> : <p>{message.text}</p>}</article>)}</>}
     {!!operations.length && <details><summary>全部操作（{operations.length}）</summary>{operations.map((operation) => <OperationCard key={operation.id} operation={operation} report={report} />)}</details>}
+    {!transcript && !conversation.report && !operations.length && <p className={styles.notice}>对话内容见主聊天；此页只保留执行与验证记录。</p>}
   </section>;
 }
