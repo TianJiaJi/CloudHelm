@@ -14,6 +14,7 @@ export function runtimeCallTimeout(call: RuntimeCall): number {
   if (call.method === 'connect') return Math.max(180000, 30000 + connectionBudget(call.host)
     + (call.jump && !call.host.connection?.proxy?.enabled ? connectionBudget(call.jump) : 0));
   if (call.method === 'open-terminal') return 180000; // 120s consent + bounded channel startup, never a command retry.
+  if (call.method === 'manual-sftp-upload' || call.method === 'manual-file-download') return 610000;
   if (call.method === 'test-host') return 60000;
   return 30000;
 }

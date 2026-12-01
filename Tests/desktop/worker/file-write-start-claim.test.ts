@@ -6,7 +6,6 @@ import { BashAnalyzer } from '../../../packages/adapters/src/bash-analyzer.js';
 import { operationFingerprint, structuredFileTargetOf,
   type ExecutionOptions, type FileStartTarget, type OperationResult, type ProposedOperation, type RawTerminal } from '@cloudhelm/core';
 import { FileOperationExecutor } from '../../../apps/desktop/src/worker/file-operation-executor.js';
-import { LocalFileAccess } from '../../../apps/desktop/src/worker/local-file-access.js';
 
 const sha256 = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');
 type RemoteFileState = Awaited<ReturnType<SshTransport['readFileForEdit']>>;
@@ -101,22 +100,16 @@ it('binds delete-path to the reviewed path without a content hash', async () => 
   expect(f.deleteFile).toHaveBeenCalledOnce();
 });
 
-it('binds an upload to the re-verified local content hash', async () => {
+it('never consumes the file claim for a retired upload operation', async () => {
   const f = executorFixture();
-  const data = Buffer.from('file-bytes');
-  vi.spyOn(LocalFileAccess.prototype, 'read').mockResolvedValue({ data, scope: { path: '/source', kind: 'directory' } });
   const operation: ProposedOperation = { id: 'upload', kind: 'upload', localRoot: '/source', localPath: '/source/file',
-    remotePath: '/srv/app/uploaded', size: data.length, contentSha256: sha256(data), scope: f.scope };
+    remotePath: '/srv/app/uploaded', size: 10, contentSha256: sha256('file-bytes'), scope: f.scope };
   const claim = oneShotClaim(structuredFileTargetOf(operation)!);
-  const orderedClaim = (target: FileStartTarget): boolean => { f.events.push('claim'); return claim.claim(target); };
-  f.readFileForEdit.mockImplementation(async () => { f.events.push('read-back');
-    return { content: data.toString(), bytes: data.length, truncated: false, sha256: sha256(data), mode: 0o644, uid: 1, gid: 1 }; });
   const result = await f.executor.execute(operation, operationFingerprint(operation), undefined,
-    { claimFileStart: orderedClaim });
-  expect(claim.calls).toEqual([{ hostId: 'host', path: '/srv/app/uploaded', operationKind: 'upload', contentSha256: sha256(data) }]);
-  expect(f.events).toEqual(['claim', 'write', 'read-back']); // The local re-read precedes the claim without a remote preflight.
-  expect(result.status).toBe('succeeded');
-  expect(f.writeFile).toHaveBeenCalledOnce();
+    { claimFileStart: claim.claim });
+  expect(result).toMatchObject({ status: 'failed', effects: 'none', failureKind: 'not-dispatched' });
+  expect(claim.calls.length).toBe(0); // The retired upload guard precedes the write handoff.
+  expect(f.writeFile).not.toHaveBeenCalled();
 });
 
 function gateScope(): ProposedOperation['scope'] {

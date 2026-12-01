@@ -2,7 +2,7 @@ import { MessagePreparations } from './message-preparations.js';
 import { ShellMarkerParser } from '@cloudhelm/adapters';
 import { createTerminalCodec } from '@cloudhelm/adapters';
 import { PrivilegedRuntime } from './privileged-runtime.js';
-import { commandEnvironmentFacts, type ApprovalInterruption, resolveHostRiskDomain, safeDiagnostic } from '@cloudhelm/core';
+import { commandEnvironmentFacts, validateSubagentResources, type ApprovalInterruption, resolveHostRiskDomain, safeDiagnostic, type SubagentResourceSnapshot } from '@cloudhelm/core';
 import { eventDiagnostic, reservationDiagnostic } from './diagnostic-events.js';
 import { ApprovalCoordinator, HostEnvironmentRegistry, HostSerialExecutor, PermissionAwareExecutor, InteractionCoordinator, TerminalManager } from '@cloudhelm/application';
 import { BashAnalyzer, HostKeyError, SshCommandTerminal, SshTransport, type SshHost, type SshLoginPrompt } from '@cloudhelm/adapters';
@@ -24,10 +24,16 @@ import { FileOperationExecutor } from './file-operation-executor.js';
 import { ManualSessionAuthorization } from './manual-session-authorization.js';
 import { runtimeSshCredentials } from '@cloudhelm/contracts/runtime';
 import { testHostConnection } from './host-connection-test.js';
+import { inspectManualFile, saveManualFile } from './manual-file-editor.js';
+import { downloadManualFile } from './manual-file-download.js';
+import { changeManualFile } from './manual-file-changes.js';
+import { prepareManualSftp, uploadManualSftp } from './manual-sftp.js';
 import { InputCommitClient } from './input-commit-client.js';
 import { OperationCommitClient } from './operation-commit-client.js';
 import { RequestBudgetClient } from './request-budget-client.js';
 import { createRemoteFileIo } from './remote-file-io.js';
+import { streamSftpUpload } from './sftp-streaming-upload.js';
+import { SUBAGENT_PUSH_ACTIVITY_TIMEOUT_MS, type SubagentPushUpload } from './subagent-push-tool.js';
 import { unreviewedMode } from './unreviewed-mode.js';
 
 export class WorkerServer {
@@ -64,6 +70,12 @@ export class WorkerServer {
   private readonly connectionAttempts = new Map<string, AbortController>();
   private readonly interactions: InteractionCoordinator;
   private readonly tasks = new Map<string, TaskRunner>();
+  /** Enabled MCP servers + published skills for subagent sessions (v1.5 P8);
+   *  mutated by the update-subagent-resources runtime call, read at spawn. */
+  private subagentResources: SubagentResourceSnapshot = { mcpServers: [], skills: [] };
+  /** W4: main-agent direct MCP switch from the settings push; read once at
+   *  session creation so toggling only affects newly created conversations. */
+  private mainAgentMcp = false;
   private readonly approvals = new ApprovalCoordinator<ApprovalView>({
     opened: (value) => this.post({ event: { type: 'approval-open', value } }),
     reminder: (id) => this.post({ event: { type: 'approval-reminder', id } }),
@@ -206,6 +218,11 @@ export class WorkerServer {
         if (!runner) throw new Error('对话尚未恢复');
         runner.setModel(call.profile); return;
       }
+      case 'set-subagent-model': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('对话尚未恢复');
+        runner.setSubagentModel(call.profile); return;
+      }
       case 'stop-operation': return this.tasks.get(call.taskId)?.stopOperation();
       case 'disconnect':
         this.connectionAttempts.get(call.hostId)?.abort();
@@ -225,6 +242,12 @@ export class WorkerServer {
         for (const runner of this.tasks.values()) runner.updateHostSafety(call.hostId, call.mode,
           call.protectedReadPaths, call.protectedWritePaths, call.revision, call.preauthorization);
         return;
+      case 'update-subagent-resources': {
+        const reviewed = validateSubagentResources(call.snapshot);
+        this.subagentResources = reviewed;
+        this.mainAgentMcp = call.mainAgentMcp === true;
+        return;
+      }
       case 'update-conversation-review-mode': {
         this.approvals.cancelWhere((pending) => pending.taskId === call.taskId && pending.hostId === call.hostId);
         const runner = this.tasks.get(call.taskId);
@@ -261,6 +284,16 @@ export class WorkerServer {
       }
       case 'resize': return this.terminal.resize(call.terminalId, call.cols, call.rows);
       case 'list-remote': return this.ssh.list(call.hostId, call.path);
+      case 'prepare-manual-sftp': {
+        const host = this.hosts.get(call.hostId);
+        if (!host) throw new Error('请先正式连接此 SSH 主机');
+        return prepareManualSftp(this.ssh, call.hostId, host.username, call.directory);
+      }
+      case 'manual-file-download': return downloadManualFile(this.ssh, call.target, call.name, call.local);
+      case 'manual-file-inspect': return inspectManualFile(this.ssh, call.target, call.name);
+      case 'manual-file-save': return saveManualFile(this.ssh, call.target, call.name, call.revision, call.text);
+      case 'manual-file-change': return changeManualFile(this.ssh, call.target, call.change);
+      case 'manual-sftp-upload': return uploadManualSftp(this.ssh, call.target, call.paths);
       case 'start-task': {
         this.bindHostRiskDomains(call.hosts);
         if (!call.task.session || call.task.session.id !== call.task.id || !call.sessionDirectory) throw new Error('Native session binding required');
@@ -311,7 +344,8 @@ export class WorkerServer {
               return probe.exitCode === 0 && !canonical.includes('\n') && isValidRemotePath(canonical) ? { canonical } : { failed: true as const };
             } catch { return { failed: true as const }; }
           }, (hostId, command) => this.ssh.execFixed(hostId, command),
-          createRemoteFileIo({ taskId: call.task.id, hosts: call.hosts, ssh: this.ssh, privileged: this.privileged }));
+          createRemoteFileIo({ taskId: call.task.id, hosts: call.hosts, ssh: this.ssh, privileged: this.privileged }),
+          this.subagentPushUpload(), () => ({ resources: this.subagentResources, mainAgentMcp: this.mainAgentMcp }), call.subagentProfile);
         this.tasks.set(call.task.id, runner);
         const start = runner.start(call.restored, call.thinkingLevel, call.document, call.initialMessage, call.intent);
         if (call.restored) {
@@ -336,6 +370,37 @@ export class WorkerServer {
         if (!runner) throw new Error('对话运行已失效，请重新发送需求');
         if (call.method === 'answer-clarification') return runner.answerClarification(call.requestId, call.answers);
         return runner.cancelClarification(call.requestId);
+      }
+      case 'spawn-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        return runner.spawnSubagent(call.briefing, call.targetHostId, call.kind);
+      }
+      case 'send-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        return runner.sendSubagent(call.agentId, call.message);
+      }
+      case 'kill-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        runner.killSubagent(call.agentId);
+        return;
+      }
+      case 'wait-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        return runner.waitSubagent(call.agentId, call.timeoutSeconds);
+      }
+      case 'status-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        return runner.statusSubagent(call.agentId);
+      }
+      case 'answer-subagent': {
+        const runner = this.tasks.get(call.taskId);
+        if (!runner) throw new Error('Task runtime is unavailable; resume it before delegating');
+        return runner.answerSubagent(call.answer);
       }
       case 'cancel-queued-input': {
         const runner = this.tasks.get(call.taskId);
@@ -537,6 +602,20 @@ export class WorkerServer {
   }
 
   private requestApproval(view: ApprovalView): Promise<boolean> { return this.approvals.request(view); }
+
+  /** Narrow streaming-upload port for subagent push_artifact; the tool never
+   * sees the transport, and the transfer keeps the activity-timeout model
+   * with no size ceiling. */
+  private subagentPushUpload(): SubagentPushUpload {
+    return (hostId, options) => this.ssh.withSftpSession(hostId, (sftp, assertActive, touch) =>
+      streamSftpUpload(sftp, {
+        localPath: options.localPath, directory: options.directory, name: options.name,
+        expectedSha256: options.expectedSha256,
+        check: () => { assertActive(); options.check(); },
+        touch: () => { assertActive(); touch?.(); },
+        beforeCommit: options.beforeCommit
+      }), undefined, undefined, SUBAGENT_PUSH_ACTIVITY_TIMEOUT_MS);
+  }
 
   private extendApproval(id: string, extendMs?: number): { expiresAt: number; hardExpiresAt: number } | undefined {
     return this.approvals.renew(id, extendMs);

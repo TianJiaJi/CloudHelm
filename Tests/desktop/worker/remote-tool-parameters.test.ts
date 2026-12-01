@@ -3,13 +3,12 @@ import type { SafetyGate } from '@cloudhelm/application';
 import { assertStrictToolArguments, toPiTool } from '../../../packages/adapters/src/pi-tool-validation.js';
 import { createRemoteTools } from '../../../apps/desktop/src/worker/remote-tools.js';
 import { createFileTool } from '../../../apps/desktop/src/worker/file-tool.js';
-import { LocalFileAccess } from '../../../apps/desktop/src/worker/local-file-access.js';
 import type { RemoteFileIo } from '../../../apps/desktop/src/worker/remote-file-io.js';
 import type { RemoteToolDependencies } from '../../../apps/desktop/src/worker/remote-tool-dependencies.js';
 
 function fixture() {
   const dispatch = vi.fn(() => { throw new Error('No allocation/dispatch expected'); });
-  const deps = { hosts: [{ id: 'host', protectedPaths: ['/srv/private'] }], localFiles: new LocalFileAccess([]),
+  const deps = { hosts: [{ id: 'host', protectedPaths: ['/srv/private'] }],
     ensureTerminal: dispatch, scope: dispatch, runOperation: dispatch } as unknown as RemoteToolDependencies;
   return { dispatch, deps, tools: createRemoteTools(deps, {} as SafetyGate) };
 }
@@ -17,10 +16,10 @@ function fixture() {
 it('publishes closed parameter objects and refuses unsupported fields before execution', async () => {
   const f = fixture();
   for (const tool of f.tools) expect(tool.parameters).toMatchObject({ additionalProperties: false });
-  const tool = f.tools.find((item) => item.name === 'upload_selected_file')!;
-  const args = { hostId: 'host', localPath: 'C:\\selected\\a.bin', remotePath: '/srv/a.bin' };
+  const tool = f.tools.find((item) => item.name === 'manage_service')!;
+  const args = { hostId: 'host', unit: 'nginx.service', action: 'inspect' };
   expect(() => assertStrictToolArguments(tool.parameters, args)).not.toThrow();
-  for (const field of ['privilege', 'sudo', 'preserveSpecialMode', 'unknownFlag']) {
+  for (const field of ['localPath', 'remotePath', 'preserveSpecialMode', 'unknownFlag']) {
     const piTool = toPiTool(tool);
     await expect(piTool.execute('call', { ...args, [field]: 'root' }, new AbortController().signal,
       undefined, {} as never)).rejects.toThrow('未执行');

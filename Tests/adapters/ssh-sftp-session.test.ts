@@ -68,3 +68,28 @@ it('rejects a changed SSH connection before any new I/O boundary', async () => {
   }, { isCurrent: () => current })).rejects.toThrow('connection changed');
   expect(f.end).toHaveBeenCalledOnce();
 });
+
+it('activity mode keeps a progressing transfer alive past any fixed deadline', async () => {
+  const f = fixture(); let touches = 0;
+  // Three 60ms steps total 180ms — beyond the 100ms fixed deadline that would
+  // otherwise apply — yet every touch pushes the 150ms inactivity window out.
+  expect(await withSftpSession(f.client, async (_channel, _guard, touch) => {
+    for (let step = 0; step < 3; step++) {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      touch?.(); touches++;
+    }
+    return 'streamed';
+  }, { timeoutMs: 100, activityTimeoutMs: 150 })).toBe('streamed');
+  expect(touches).toBe(3);
+  expect(f.end).toHaveBeenCalledOnce();
+});
+
+it('activity mode fails a stalled transfer after the inactivity window', async () => {
+  const f = fixture();
+  await expect(withSftpSession(f.client, async (_channel, _guard, touch) => {
+    touch?.();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    return 'unreachable';
+  }, { activityTimeoutMs: 60 })).rejects.toThrow('stalled');
+  expect(f.end).toHaveBeenCalledOnce();
+});

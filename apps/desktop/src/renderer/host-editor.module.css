@@ -1,6 +1,7 @@
 .editor { width: min(920px, calc(100vw - 48px)); height: min(730px, calc(100dvh - 48px)); max-height: calc(100dvh - 48px); padding: 0; gap: 0; overflow: hidden; }
 .header { display: flex; justify-content: space-between; align-items: center; flex: none; padding: 19px 22px; border-bottom: 1px solid var(--border); }
-.header h2 { font-size: 17px; }
+.header h2 { font-size: 17px; margin-bottom: 4px; }
+.header small { color: var(--muted); }
 .header > button { padding: 5px; }
 .body { display: grid; grid-template-columns: 154px minmax(0, 1fr); flex: 1; min-height: 0; }
 .navigation { display: flex; flex-direction: column; gap: 5px; padding: 17px 10px; background: var(--canvas); border-right: 1px solid var(--border); overflow-y: auto; }
@@ -20,7 +21,12 @@
 .section textarea { resize: vertical; min-height: 56px; max-height: 200px; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; min-width: 0; }
 .grid > * { min-width: 0; }
-.wide { grid-column: 1 / -1; }
+.endpoint { display: grid; grid-template-columns: minmax(0, 1fr) 98px; gap: 12px; }
+.section .loginHeading { margin-top: 3px; }
+.disclosure { border: 1px solid var(--border); border-radius: 8px; background: var(--canvas); }
+.disclosure > summary { padding: 9px 11px; color: var(--muted); font-size: 12px; }
+.disclosure > summary:hover { color: var(--text); }
+.disclosureBody { display: flex; flex-direction: column; gap: 12px; padding: 4px 11px 11px; }
 .editor .check { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; }
 .editor .check > input { width: 14px; height: 14px; flex: none; accent-color: var(--accent); }
 .secret { display: flex; flex-direction: column; gap: 8px; }

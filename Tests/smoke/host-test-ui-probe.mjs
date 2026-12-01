@@ -18,26 +18,18 @@ export async function checkHostTestControls(page, dialog) {
   await port.fill('22');
   await dialog.getByLabel('服务器地址').fill('draft.example.test');
   await test.click();
-  await dialog.getByRole('status').filter({ hasText: '正在检查网络' }).waitFor();
+  await dialog.getByRole('status').filter({ hasText: '正在探测 SSH 服务' }).waitFor();
   assert.equal(await dialog.getByRole('button', { name: '保存', exact: true }).isDisabled(), true);
   assert.equal(await dialog.getByLabel('服务器地址').isDisabled(), true);
   assert.equal(await page.evaluate(() => window.fixture.lastHostTest.host.address), 'draft.example.test');
   assert.equal(await page.evaluate(() => window.fixture.savedHost), undefined, 'Testing must not save the draft');
-  await page.evaluate(() => window.fixture.resolveHostTest({ status: 'trust-required', requestId: 'test-trust', stage: 'host',
-    address: 'draft.example.test', port: 22, fingerprint: 'SHA256:test-server', expiresAt: Date.now() + 120_000 }));
-  await dialog.getByRole('group', { name: '核对测试连接的服务器身份' }).waitFor();
-  await dialog.getByLabel('账户').fill('different-user');
-  assert.equal(await dialog.getByRole('button', { name: '已核对，继续测试' }).count(), 0, 'Editing invalidates the old confirmation');
-  await test.click();
-  await page.evaluate(() => window.fixture.resolveHostTest({ status: 'trust-required', requestId: 'new-trust', stage: 'host',
-    address: 'draft.example.test', port: 22, fingerprint: 'SHA256:test-server', expiresAt: Date.now() + 120_000 }));
-  await dialog.getByRole('button', { name: '已核对，继续测试' }).click();
-  assert.equal(await page.evaluate(() => window.fixture.lastHostTest.trustRequestId), 'new-trust');
-  await page.evaluate(() => window.fixture.resolveHostTest({ status: 'success', latencyMs: 42 }));
-  await dialog.getByRole('status').filter({ hasText: '连接成功' }).waitFor();
+  assert.equal(await page.evaluate(() => window.fixture.lastHostTest.host.username), undefined, 'A probe does not need a username');
+  await page.evaluate(() => window.fixture.resolveHostTest({ status: 'success', latencyMs: 42, hostKey: 'unknown' }));
+  await dialog.getByRole('status').filter({ hasText: 'SSH 服务可达' }).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: '已核对，继续测试' }).count(), 0);
   assert.equal(await page.evaluate(() => window.fixture.savedHost), undefined);
   await test.click();
-  await page.evaluate(() => window.fixture.resolveHostTest({ status: 'failed', code: 'auth', stage: 'host' }));
-  await dialog.getByRole('alert').filter({ hasText: '身份验证未通过' }).waitFor();
+  await page.evaluate(() => window.fixture.resolveHostTest({ status: 'failed', code: 'network', stage: 'host' }));
+  await dialog.getByRole('alert').filter({ hasText: '无法建立 SSH 连接' }).waitFor();
   await page.evaluate(() => { window.cloudhelm.testHostConnection = window.fixture.originalHostTest; });
 }

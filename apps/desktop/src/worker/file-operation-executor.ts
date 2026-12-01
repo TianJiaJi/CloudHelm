@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { FileTransactionRunner, RemoteFileError, RemoteFileMissingError, type SshTransport } from '@cloudhelm/adapters';
 import { operationFingerprint, type ExecutionOptions, type FileStartTarget, type OperationExecutor, type OperationResult, type ProposedOperation } from '@cloudhelm/core';
 import type { TerminalManager } from '@cloudhelm/application';
-import { LocalFileAccess } from './local-file-access.js';
 import { executeControlledFile } from './controlled-file-executor.js';
 
 /** Executes reviewed structured writes over SFTP without exposing arbitrary SFTP access to the renderer. */
@@ -34,24 +33,17 @@ export class FileOperationExecutor implements OperationExecutor {
     if (operation.kind === 'inspect-file' || operation.kind === 'list-recovery' || operation.kind === 'cleanup-recovery'
       || operation.kind === 'write-file' && operation.fileEdit)
       return executeControlledFile(this.driver(), operation, authorized, signal, options);
-    const remotePath = path.posix.resolve(operation.scope.cwd,
-      operation.kind === 'upload' ? operation.remotePath : operation.path);
+    // The selected-local-file tools were retired (v1.5 P9); uploads now travel
+    // only through the subagent push channel with its own executor and review.
+    if (operation.kind === 'upload')
+      return notDispatched('Upload operations were retired with the selected-file tools; use the subagent push_artifact channel. Nothing was sent to the host.');
+    const remotePath = path.posix.resolve(operation.scope.cwd, operation.path);
     let remoteStarted = false;
     try {
-      let content: Buffer | undefined;
-      if (operation.kind === 'upload') {
-        try { content = (await new LocalFileAccess([{ path: operation.localRoot, kind: 'directory' }]).read(operation.localPath)).data; }
-        catch (error) {
-          return notDispatched(`Selected local file could not be read after review (${error instanceof Error ? error.message : String(error)}); nothing was sent to the host. Propose the upload again.`);
-        }
-        if (content.length !== operation.size || createHash('sha256').update(content).digest('hex') !== operation.contentSha256) {
-          return notDispatched('Selected local file changed after review; nothing was sent to the host. Propose the upload again with the current file.');
-        }
-      }
       // Version preflight before any remote mutation, not an atomic CAS. An existing file may only be
       // replaced with the exact content the review was based on; a truncated read
       // has no hash, so it can never authorize a whole-file overwrite.
-      const intended = operation.kind === 'write-file' ? Buffer.from(operation.content) : content!;
+      const intended = operation.kind === 'write-file' ? Buffer.from(operation.content) : Buffer.alloc(0);
       if (operation.kind !== 'delete-path' && intended.length > 1_048_576)
         return notDispatched('Structured writes are limited to 1 MiB; nothing was written.');
       // Always confirm the current state first: an existing file may only be replaced

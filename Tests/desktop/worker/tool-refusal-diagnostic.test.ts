@@ -2,21 +2,18 @@ import { expect, it, vi } from 'vitest';
 import type { SafetyGate } from '@cloudhelm/application';
 import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
 import { createRemoteTools } from '../../../apps/desktop/src/worker/remote-tools.js';
-import { LocalFileAccess } from '../../../apps/desktop/src/worker/local-file-access.js';
 import type { RemoteToolDependencies } from '../../../apps/desktop/src/worker/remote-tool-dependencies.js';
 
 function fixture() {
   const refused = vi.fn(), dispatch = vi.fn(() => { throw new Error('No dispatch expected'); });
   const deps = { hosts: [{ id: 'host', label: 'fixture', username: 'user', address: '192.0.2.1', port: 22,
     auth: 'agent', status: 'connected', defaultMode: 'ask', policyRevision: 1, protectedPaths: [] } as RuntimeHost],
-  localFiles: new LocalFileAccess([]), ensureTerminal: dispatch, scope: dispatch, runOperation: dispatch, refused } as unknown as RemoteToolDependencies;
+  ensureTerminal: dispatch, scope: dispatch, runOperation: dispatch, refused } as unknown as RemoteToolDependencies;
   return { deps, refused, tools: createRemoteTools(deps, {} as SafetyGate) };
 }
 
 it('reports a fixed refusal code for pre-dispatch rejections without touching the host', async () => {
-  const f = fixture(), upload = f.tools.find((tool) => tool.name === 'upload_selected_file')!;
-  expect(await upload.execute('call', { hostId: 'foreign', localPath: '/local/file', remotePath: '/srv/new' } as never)).toMatchObject({ isError: true });
-  expect(f.refused).toHaveBeenLastCalledWith('upload_selected_file', 'out-of-scope-host');
+  const f = fixture();
   const service = f.tools.find((tool) => tool.name === 'manage_service')!;
   expect(await service.execute('call', { hostId: 'host', unit: 'app.service', action: 'inspect', privilege: 'root', sessionId: 'legacy' } as never))
     .toMatchObject({ isError: true });
@@ -25,6 +22,10 @@ it('reports a fixed refusal code for pre-dispatch rejections without touching th
   expect(await prepare.execute('call', { hostId: 'host', path: '/srv/a', privilege: 'root', expectedSha256: 'a'.repeat(64), oldText: '', newText: 'x' } as never))
     .toMatchObject({ isError: true });
   expect(f.refused).toHaveBeenLastCalledWith('prepare_remote_edit', 'file-transactions-unavailable');
+  // An error reply without a structured code falls back to a fixed diagnostic code.
+  const read = f.tools.find((tool) => tool.name === 'read_remote_file')!;
+  expect(await read.execute('call', { hostId: 'host', path: '/srv/a' } as never)).toMatchObject({ isError: true });
+  expect(f.refused).toHaveBeenLastCalledWith('read_remote_file', 'tool-refused');
   expect(f.refused.mock.calls.every((call) => call.length === 2)).toBe(true);
 });
 

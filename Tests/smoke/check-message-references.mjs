@@ -71,7 +71,7 @@ export async function checkMessageReferences(page, screenshot) {
   assert.equal(await input.getByRole('button', { name: '粘贴文本', exact: true }).count(), 1);
   await page.getByRole('button', { name: '引用输出', exact: true }).click();
   await input.getByRole('button', { name: 'Terminal', exact: true }).waitFor();
-  assert.equal(await page.locator('.xterm-helper-textarea').evaluate((element) => document.activeElement === element), true, 'adding reference keeps terminal focus');
+  assert.equal(await page.locator('[aria-label="SSH terminal"]:visible .xterm-helper-textarea').evaluate((element) => document.activeElement === element), true, 'adding reference keeps terminal focus');
   await input.getByRole('button', { name: 'Terminal', exact: true }).click();
   const terminal = page.getByRole('dialog', { name: '终端引用预览' });
   await terminal.getByText(/service:latest/u).waitFor();

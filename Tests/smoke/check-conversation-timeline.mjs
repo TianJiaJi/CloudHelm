@@ -12,8 +12,8 @@ export async function checkConversationTimeline(page, screenshot) {
     next.approvals = [];
     next.inputs = [];
     next.messages = [
-      { taskId, role: 'user', text: '检查这台服务器的磁盘占用', createdAt: 100 },
-      { taskId, role: 'agent', text: '我会检查文件系统使用情况。', createdAt: 200 }
+      { taskId, role: 'user', entryId: 'disk-input', text: '检查这台服务器的磁盘占用', createdAt: 100 },
+      { taskId, role: 'agent', entryId: 'disk-progress', text: '我会检查文件系统使用情况。', createdAt: 200 }
     ];
     next.operations = [{ id: 'disk-check', taskId, hostId: 'prod', kind: 'command', preview: 'df -h',
       status: 'succeeded', exitCode: 0, outputTail: '/dev/sda1 145G 54G 92G 37% /', createdAt: 300 }];
@@ -29,7 +29,7 @@ export async function checkConversationTimeline(page, screenshot) {
     const next = structuredClone(window.fixture.timelineSnapshot);
     next.conversations[0].status = 'paused';
     // A fast reply may share the operation's millisecond timestamp.
-    next.messages.push({ taskId: next.conversations[0].id, role: 'agent',
+    next.messages.push({ taskId: next.conversations[0].id, role: 'agent', entryId: 'disk-answer',
       text: '根分区使用率 **37%**，剩余 **92G**，目前空间充足。', createdAt: 300 });
     window.fixture.timelineSnapshot = next;
     window.fixture.inject({ type: 'snapshot', value: next });
@@ -53,8 +53,8 @@ export async function checkConversationTimeline(page, screenshot) {
   await page.evaluate(() => {
     const next = structuredClone(window.fixture.timelineSnapshot);
     const taskId = next.conversations[0].id;
-    next.messages.push({ taskId, role: 'user', text: '再看看 inode', createdAt: 400 },
-      { taskId, role: 'agent', text: 'inode 使用率为 3%，目前充足。', createdAt: 600 });
+    next.messages.push({ taskId, role: 'user', entryId: 'inode-input', text: '再看看 inode', createdAt: 400 },
+      { taskId, role: 'agent', entryId: 'inode-answer', text: 'inode 使用率为 3%，目前充足。', createdAt: 600 });
     next.operations.push({ ...next.operations[0], id: 'inode-check', preview: 'df -i',
       outputTail: '/dev/sda1 100000 3000 97000 3% /', createdAt: 500 });
     window.fixture.timelineSnapshot = next;
@@ -97,5 +97,38 @@ export async function checkConversationTimeline(page, screenshot) {
   assert.ok(lateText.indexOf('df -T') < lateText.indexOf('本轮核对结束'), 'Earlier command cards stay before the summary, even when delivered later');
   assert.notEqual(await lateTurn.locator('details[class*="turnProcess"]').getAttribute('open'), null, 'Failures and unknown results are visible without expanding manually');
   await screenshot('late-command-card-timeline.png');
+  // Settled subagent badges anchor to the turn in which the agent started; live badges stay pinned at the tail.
+  await page.evaluate(() => {
+    const next = structuredClone(window.fixture.timelineSnapshot);
+    const taskId = next.conversations[0].id;
+    const record = (agentId, status, createdAt, extra = {}) => ({ agentId, taskId, briefing: `子代理任务 ${agentId}`,
+      targetHostId: 'prod', kind: 'research', status, createdAt, ...extra });
+    next.subagentAgents = [
+      record('orphan-settled', 'done', 50, { finishedAt: 90 }),
+      record('first-turn-agent', 'done', 250, { finishedAt: 260 }),
+      record('late-turn-agent', 'done', 830, { finishedAt: 840 }),
+      record('live-tail', 'running', 940)
+    ];
+    next.subagentActions = { 'live-tail': [{ agentId: 'live-tail', taskId, kind: 'command', text: 'df -h', createdAt: 945 }] };
+    window.fixture.inject({ type: 'snapshot', value: next });
+  });
+  const endedCards = page.locator('details[data-subagent-state="ended"]');
+  await endedCards.first().waitFor();
+  assert.equal(await endedCards.count(), 3, 'Three settled subagent cards render');
+  assert.equal(await page.locator('[data-turn="message:disk-input"] details[data-subagent-state="ended"]').count(), 1,
+    'A settled card anchors to the turn that spawned it');
+  assert.equal(await page.locator('[data-turn="message:inode-input"] details[data-subagent-state="ended"]').count(), 0);
+  assert.equal(await page.locator('[data-turn="message:late-input"] details[data-subagent-state="ended"]').count(), 1);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[data-turn] details[data-subagent-state="ended"]').length), 2,
+    'Only anchored settled cards live inside turns; the pre-history one stays at the tail');
+  const liveCard = page.locator('details[data-subagent-state="live"]');
+  assert.equal(await liveCard.count(), 1);
+  assert.equal(await page.evaluate(() => !!document.querySelector('details[data-subagent-state="live"]')?.closest('[data-turn]')), false,
+    'Live subagent cards stay pinned outside any historical turn');
+  const lateTurnText = await lateTurn.innerText();
+  assert.ok(lateTurnText.indexOf('已完成') < lateTurnText.indexOf('本轮核对结束'), 'The settled card precedes its turn answer');
+  await liveCard.locator(':scope > summary').click();
+  await liveCard.getByText('df -h', { exact: true }).waitFor();
+  await screenshot('subagent-turn-anchoring.png');
   await page.evaluate(() => window.fixture.inject({ type: 'snapshot', value: window.fixture.beforeTimeline }));
 }

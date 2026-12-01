@@ -9,7 +9,9 @@ export * from './conversation-input.js';
 import type { ExecutionJobView } from './execution-job.js';
 export * from './request-budget-runtime.js';
 export * from './host-settings.js';
-import { SshConnectionSettingsSchema, type HostCredentialsPatch } from './host-settings.js';
+export * from './manual-sftp.js';
+export * from './debug-diagnostics.js';
+import { SshConnectionSettingsSchema, type HostCredentialPresence, type HostCredentialsPatch } from './host-settings.js';
 
 export const HostDraftSchema = Type.Object({
   label: Type.String({ minLength: 1, maxLength: 80 }),
@@ -25,13 +27,15 @@ export const HostDraftSchema = Type.Object({
 });
 
 export type HostDraft = Static<typeof HostDraftSchema>;
-export interface HostConnectionTestInput { host: HostDraft; editingHostId?: string; secret?: string; credentials?: HostCredentialsPatch; trustRequestId?: string }
+export interface HostConnectionTestInput {
+  host: Pick<HostDraft, 'address' | 'port' | 'jumpHostId' | 'connection'>;
+  editingHostId?: string; proxyPassword?: string | null;
+}
 export type HostTestFailure = 'auth' | 'credentials' | 'agent' | 'key-file' | 'timeout' | 'network' | 'interactive' | 'unknown';
 export type HostConnectionTestResult =
-  | { status: 'success'; latencyMs: number }
+  | { status: 'success'; latencyMs: number; hostKey: 'unknown' | 'matched' | 'changed' }
   | { status: 'failed'; code: HostTestFailure; stage: 'host' | 'jump' }
-  | { status: 'trust-required'; requestId: string; stage: 'host' | 'jump'; address: string; port: number;
-    fingerprint: string; expectedFingerprint?: string; expiresAt: number };
+  | { status: 'jump-not-trusted'; changed: boolean };
 export type ReviewMode = 'ask' | 'ai-review' | 'permissive' | 'preauthorized';
 export type ReviewSelection = { kind: 'current' } | { kind: 'jev' } | { kind: 'model'; provider: string; modelId: string };
 export interface ClarificationQuestion {
@@ -155,7 +159,7 @@ export interface ConversationMessage {
   document?: import('./message-content.js').MessageDocument;
   reasoning?: ReasoningView; entryId?: string; streamId?: string; responseStatus?: 'interrupted'; interruption?: UserInterruption; taskId: string; role: 'agent' | 'user' | 'system'; text: string; createdAt: number; model?: ModelChoice }
 export interface TerminalViewState { cwd?: string; cwdUpdatedAt?: number; id: string; hostId: string; taskId?: string; state: 'agent' | 'human' | 'suspended' | 'closed'; replacementTerminalId?: string }
-export interface ConversationStart { thinkingLevel?: ThinkingLevel; hostId: string | null; message: string; model?: ModelChoice; localSelectionTokens: string[] }
+export interface ConversationStart { mcpConnectorIds?: string[]; thinkingLevel?: ThinkingLevel; hostId: string | null; message: string; model?: ModelChoice; localSelectionTokens: string[] }
 export interface LocalScope { path: string; kind: 'file' | 'directory' }
 
 export interface HostView extends HostDraft {
@@ -241,6 +245,8 @@ export function mergeConnectionLosses(existing: ConnectionLossRecord[] | undefin
 }
 
 export interface TaskView {
+  /** Undefined uses automatic loading; an explicit list restricts the conversation. */
+  mcpConnectorIds?: string[];
   budget?: import('./request-budget.js').RequestBudgetState;
   intent?: TaskIntentState;
   thinking?: ThinkingView;
@@ -449,7 +455,20 @@ export interface ExecutionView {
 
 export { sharesHostRiskDomain, type HostRiskBindingView } from './host-risk.js';
 
+export type {
+  SubagentAgentKind, SubagentAgentRecord, SubagentAgentStatus, SubagentActionEvent, SubagentAnswerPayload,
+  SubagentArtifactPushResult, SubagentPendingQuestion, SubagentPrepareReceipt, SubagentReceipt, SubagentReceiptArtifact,
+  SubagentResearchReceipt, SubagentSpawnUsage, DelegateStatusResult, DelegateWaitResult
+} from './subagent-agent.js';
+export type {
+  SubagentMcpHttpServer, SubagentMcpServer, SubagentMcpStdioServer, SubagentSkillDocument, SubagentResourceSnapshot
+} from './subagent-resources.js';
+
 export interface AppSnapshot {
+  subagentAgents?: import('./subagent-agent.js').SubagentAgentRecord[];
+  /** Latest mirrored subagent actions per agent (ring, capped); complete
+   * originals stay only in the per-agent session.jsonl (replayable). */
+  subagentActions?: Record<string, import('./subagent-agent.js').SubagentActionEvent[]>;
   hostRiskBindings?: import('./host-risk.js').HostRiskBindingView[];
   agentActivity?: Record<string, import('./agent-lifecycle.js').AgentActivityView>;
   queuedInputs?: import('./conversation-input.js').ConversationInputView[];
@@ -466,7 +485,8 @@ export interface AppSnapshot {
   inputs: InputRequestView[];
   clarifications?: ClarificationRequest[];
   messages: ConversationMessage[];
-  profile: { provider: string; modelId: string; baseUrl?: string; hasKey: boolean; hasJevKey: boolean; reviewer?: ReviewSelection };
+  profile: { provider: string; modelId: string; baseUrl?: string; hasKey: boolean; hasJevKey: boolean; reviewer?: ReviewSelection;
+    subagentModel?: { provider: string; modelId: string; baseUrl?: string } };
 }
 
 export interface ModelProviderView {
@@ -501,6 +521,10 @@ export interface HostCapabilityProfile {
 }
 
 export type AppEvent =
+  | { type: 'skill-draft-proposed'; taskId: string; draft: import('./skills.js').SkillDraftInput; origin?: string }
+  | { type: 'skill-library-changed' }
+  | { type: 'subagent-agent'; taskId: string; value: import('./subagent-agent.js').SubagentAgentRecord }
+  | { type: 'subagent-action'; taskId: string; value: import('./subagent-agent.js').SubagentActionEvent }
   | { type: 'agent-lifecycle'; taskId: string; value: import('./agent-lifecycle.js').AgentLifecycleObservation }
   | { type: 'terminal-cwd'; terminalId: string; directory: string; updatedAt: number }
   | { type: 'host-capability-observed'; value: HostCapabilityProfile }
@@ -523,7 +547,7 @@ export type AppEvent =
   | { type: 'terminal-replaced'; previousTerminalId: string; terminalId: string }
   | ({ type: 'task-message' } & ConversationMessage)
   | { type: 'context-compaction'; taskId: string; status: 'running' | 'complete' | 'failed' }
-  | { type: 'model-request'; purpose?: 'conversation' | 'compaction'; roundId?: string; logicalRequestId?: string; attempt?: number;
+  | { type: 'model-request'; purpose?: 'conversation' | 'compaction' | 'subagent'; roundId?: string; logicalRequestId?: string; attempt?: number;
       transport?: 'http' | 'opaque'; taskId: string; model: ModelChoice; request: number; createdAt: number }
   | { type: 'work-progress'; taskId: string; plan: PlanStep[] }
   | { type: 'work-report'; taskId: string; report?: VerificationReport }
@@ -541,7 +565,37 @@ export interface StoredLayoutSettings { mode: 'ssh' | 'agent' }
 export type DebugReplayAction = 'status' | 'enable' | 'disable' | 'read' | 'clear';
 export interface DebugReplayView { enabled: boolean; file: string; error?: string; text?: string }
 
+export type { SkillDraftDecision, SkillDraftInput, SkillDraftView, SkillDocumentView, SkillFile, SkillImportCandidateView,
+  SkillImportDraftView, SkillImportScanView, SkillInvocation, SkillSelection, SkillView, SkillWrite } from './skills.js';
+export type { McpConnectorDraft, McpConnectorView, McpHttpConnectorDraft, McpHttpConnectorView, McpSettingsAction,
+  McpStdioConnectorDraft, McpStdioConnectorView, McpToolView } from './mcp.js';
+
+export type { ManualFileOpenResult, ManualFilePath, ManualFileRequest, ManualFileSave, ManualFileUnavailableReason, ManualFileView } from './manual-file.js';
+
 export interface DesktopAPI {
+  downloadManualFile(input: import('./manual-file.js').ManualFilePath): Promise<boolean>;
+  openManualFile(input: import('./manual-file.js').ManualFilePath): Promise<import('./manual-file.js').ManualFileOpenResult>;
+  saveManualFile(input: import('./manual-file.js').ManualFileSave): Promise<void>;
+  closeManualFile(id: string): Promise<void>;
+  changeManualFile(input: import('./manual-file.js').ManualFileRequest): Promise<boolean>;
+  stopSubagent(taskId: string, id: string): Promise<void>;
+  answerSubagent(taskId: string, agentId: string, answer: string): Promise<void>;
+  previewMcpConfig(text: string): Promise<import('./mcp.js').McpConnectorDraft[]>;
+  listMcpConnectors(): Promise<import('./mcp.js').McpConnectorView[]>;
+  updateMcpSettings(action: import('./mcp.js').McpSettingsAction): Promise<import('./mcp.js').McpConnectorView[]>;
+  agentMcpSettings(): Promise<boolean>;
+  saveAgentMcpSettings(enabled: boolean): Promise<void>;
+  previewSkillFile(name: string, bytes: Uint8Array): Promise<import('./skills.js').SkillImportScanView | import('./skills.js').SkillDraftInput>;
+  pickSkillImport(kind: 'file' | 'directory'): Promise<import('./skills.js').SkillImportScanView | import('./skills.js').SkillDraftInput | null>;
+  readSkillCandidates(scanId: string, names: string[]): Promise<import('./skills.js').SkillImportDraftView[]>;
+  cancelSkillImport(scanId: string): Promise<void>;
+  readSkill(input: import('./skills.js').SkillSelection): Promise<import('./skills.js').SkillDocumentView>;
+  writeSkill(input: import('./skills.js').SkillWrite): Promise<void>;
+  listSkillDrafts(): Promise<import('./skills.js').SkillDraftView[]>;
+  decideSkillDraft(input: import('./skills.js').SkillDraftDecision): Promise<void>;
+  listSkills(): Promise<import('./skills.js').SkillView[]>;
+  setSkillEnabled(selection: import('./skills.js').SkillSelection, enabled: boolean): Promise<void>;
+  debugDiagnostics(action: import('./debug-diagnostics.js').DebugDiagnosticsAction): Promise<import('./debug-diagnostics.js').DebugDiagnosticsView>;
   debugReplay(action: DebugReplayAction): Promise<DebugReplayView>;
   openReferenceDraft(scope: import('./message-content.js').ReferenceDraftScope): Promise<string>;
   claimDraftReferences(draftId: string, referenceIds: string[]): Promise<void>;
@@ -559,6 +613,9 @@ export interface DesktopAPI {
   unreviewedSafety: boolean;
   addHost(host: HostDraft, credentials?: HostCredentialsPatch): Promise<HostView>;
   editHost(hostId: string, host: HostDraft, newSecret?: string, credentials?: HostCredentialsPatch): Promise<HostView>;
+  /** Decrypts in the main process only; the renderer learns whether each
+   * secret exists, never its value. */
+  hostCredentialPresence(hostId: string): Promise<HostCredentialPresence>;
   testHostConnection(input: HostConnectionTestInput): Promise<HostConnectionTestResult>;
   setHostSecret(hostId: string, secret: string): Promise<void>;
   updateHostReviewMode(hostId: string, mode: ReviewMode): Promise<void>;
@@ -576,6 +633,8 @@ export interface DesktopAPI {
   outboundLimit(): Promise<{ used: number; cap: number | null }>;
   saveOutboundLimit(cap: number | null): Promise<{ used: number; cap: number | null }>;
   availableModels(): Promise<Array<ModelChoice & { name: string; thinkingLevels?: ThinkingLevel[] }>>;
+  /** Save or clear the independent subagent model selection; null inherits the conversation model. */
+  saveSubagentModel(selection: { provider: string; modelId: string; baseUrl?: string } | null): Promise<void>;
   saveReviewSettings(settings: { jevKey?: string; disableJev?: boolean; reviewer?: ReviewSelection }): Promise<void>;
   shortcuts(): Promise<ShortcutSettings>;
   saveShortcuts(settings: ShortcutSettings): Promise<void>;
@@ -615,6 +674,7 @@ export interface DesktopAPI {
   /** Re-project a settled automatic report from existing records only; no SSH/model execution. */
   rebuildVerificationReport(taskId: string): Promise<void>;
   extendRequestBudget(input: import('./request-budget.js').ExtendRequestBudget): Promise<import('./request-budget.js').BudgetExtensionResult>;
+  uploadRemote(request: import('./manual-sftp.js').ManualSftpUploadRequest): Promise<import('./manual-sftp.js').ManualSftpUploadResult>;
   listRemote(hostId: string, path: string): Promise<Array<{ name: string; isDirectory: boolean; size: number }>>;
   readTerminalLog(terminalId: string): Promise<string>;
   readOperationLog?(taskId: string, operationId: string, cursor: number): Promise<import('./operation-log.js').OperationLogPage>;

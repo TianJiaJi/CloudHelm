@@ -24,7 +24,7 @@ it('keeps real task errors visible with redacted details instead of folding them
     hostIds: [], localScopes: [], modelId: 'fixture', requestCount: 1, requestLimit: 10, createdAt: 1, updatedAt: 2 };
   const markup = renderToStaticMarkup(createElement(VerificationCard, { conversation, report() {}, compact: true }));
   expect(markup.split('<details>')[0]).toContain('模型身份验证未通过');
-  expect(markup).toContain('查看错误详情'); expect(markup).toContain('查看对话记录');
+  expect(markup).toContain('查看错误详情'); expect(markup).toContain('查看执行详情');
   expect(markup).not.toContain('must-never-render'); expect(markup).not.toContain('展开检查与历史记录');
 });
 it('does not mark inconclusive optional comparisons as overall task failure', () => {

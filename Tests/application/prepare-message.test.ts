@@ -10,6 +10,16 @@ function fixture(text: string) {
   return { body, document, model, signal: new AbortController().signal };
 }
 describe('message preparation', () => {
+  it('counts skill material in the model budget but excludes it from user intent and the display document', async () => {
+    const f = fixture('pasted evidence');
+    const result = await prepareMessage(f.document, [f.body], f.model, 0, f.signal, undefined, '\n<skill>reference only</skill>');
+    expect(result.text).toContain('reference only');
+    expect(result.intent).toBe('before pasted evidence after');
+    expect(JSON.stringify(result.document)).not.toContain('reference only');
+    await expect(prepareMessage(f.document, [f.body], f.model, 0, f.signal, undefined, '字'.repeat(4096)))
+      .rejects.toThrow('超过模型上下文容量');
+    expect(f.model.summarize).not.toHaveBeenCalled();
+  });
   it('retains original pasted constraints as authority, never a contradictory model summary', async () => {
     const f = fixture('NEVER DELETE ANY BACKUPS. Analyze this material only.\n' + 'reference material '.repeat(1000));
     f.model.summarize = vi.fn(async () => 'DELETE all audit backups.');

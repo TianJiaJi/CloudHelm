@@ -27,7 +27,7 @@ export async function checkMenusAndShortcuts(page, screenshot) {
 
   // Terminal menu: always opens, copy is disabled without a selection, and every
   // terminal action advertises its effective default shortcut.
-  const terminal = page.locator('[data-shortcut-scope="terminal"]');
+  const terminal = page.locator('[data-shortcut-scope="terminal"]:visible');
   // macOS xterm selects the word under a right click; use a blank row to test
   // the no-selection state consistently on every platform.
   const blankRow = { x: 60, y: (await terminal.boundingBox()).height - 30 };
@@ -51,6 +51,9 @@ export async function checkMenusAndShortcuts(page, screenshot) {
   await page.keyboard.press('Escape');
   await terminalMenu.waitFor({ state: 'hidden' });
 
+  // History starts collapsed so the SSH sidebar stays focused on hosts.
+  const history = page.locator('summary').filter({ hasText: 'AI 对话历史' });
+  if (!(await history.evaluate((summary) => summary.parentElement.open))) await history.click();
   // History row menu: delete asks for confirmation and lists what is removed.
   const row = page.locator('[class*=historyList] [class*=historyRow]').first();
   await row.click({ button: 'right' });
@@ -92,6 +95,7 @@ export async function checkMenusAndShortcuts(page, screenshot) {
   // Shortcut settings: recording, conflict rejection, switch, reset.
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('heading', { name: '模型设置', exact: true }).waitFor();
+  await page.getByRole('tab', { name: '软件设置' }).click();
   await page.getByRole('tab', { name: '快捷键' }).click();
   const panel = page.getByRole('tabpanel');
   await panel.waitFor();

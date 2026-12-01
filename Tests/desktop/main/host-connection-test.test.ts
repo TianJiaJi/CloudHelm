@@ -6,85 +6,43 @@ import { HostConnectionTester } from '../../../apps/desktop/src/main/host-connec
 const saved: HostView = { id: 'saved', label: 'Server', address: 'host.test', port: 22, username: 'ubuntu', auth: 'password',
   fingerprint: 'SHA256:old', status: 'connected', protectedPaths: [], policyRevision: 1, defaultMode: 'ai-review' };
 function setup() {
-  const source = {
-    getHost: vi.fn((id: string) => ({ ...saved, id })),
-    runtimeHost: vi.fn((id: string) => ({ ...saved, id, secret: 'saved-credential' }))
-  };
-  const run = vi.fn(async (_host: RuntimeHost, _jump?: RuntimeHost): Promise<RuntimeHostTestResult> => ({ status: 'success', latencyMs: 12 }));
+  const source = { getHost: vi.fn((id: string) => ({ ...saved, id })),
+    runtimeHost: vi.fn((id: string) => ({ ...saved, id, secret: 'saved-credential' })) };
+  const run = vi.fn(async (_host: RuntimeHost, _jump?: RuntimeHost): Promise<RuntimeHostTestResult> => ({ status: 'success', latencyMs: 12, hostKey: 'matched' }));
   const tester = new HostConnectionTester(source, run);
-  const input: HostConnectionTestInput = { host: { ...saved }, editingHostId: 'saved' };
+  const input: HostConnectionTestInput = { host: { address: saved.address, port: saved.port }, editingHostId: 'saved' };
   return { source, run, tester, input };
 }
 
-describe('unsaved host connection tests', () => {
-  it('uses the draft with an isolated identity and reuses credentials only for the unchanged destination', async () => {
+describe('unsaved host reachability', () => {
+  it('passes only routing data and never loads the saved target login', async () => {
     const { tester, run, input, source } = setup();
-    const result = await tester.test(input);
-    expect(result).toEqual({ status: 'success', latencyMs: 12 });
-    expect(run).toHaveBeenCalledWith(expect.objectContaining({ id: 'test-target', status: 'disconnected', secret: 'saved-credential' }), undefined);
-    expect(source.getHost('saved').status).toBe('connected');
-    expect(JSON.stringify(result)).not.toContain('credential');
+    expect(await tester.test(input)).toEqual({ status: 'success', latencyMs: 12, hostKey: 'matched' });
+    const [host, jump] = run.mock.calls[0]!;
+    expect(host).toMatchObject({ id: 'test-target', status: 'disconnected', fingerprint: saved.fingerprint });
+    expect(host.secret).toBeUndefined(); expect(host.credentials?.password).toBeUndefined();
+    expect(jump).toBeUndefined(); expect(source.runtimeHost).not.toHaveBeenCalled();
   });
 
-  it.each([{ address: 'another.test' }, { username: 'root' }, { port: 2222 }, { auth: 'private-key' as const, privateKeyPath: '/different/key' }, { privateKeyPath: '/different/key' }])(
-    'does not reuse stored credentials after destination or authentication changes: %j', async (change) => {
-      const { tester, run, input, source } = setup();
-      input.host = { ...input.host, ...change };
-      await tester.test(input);
-      expect(run.mock.calls[0]![0].secret).toBeUndefined();
-      expect(source.runtimeHost).not.toHaveBeenCalled();
-    });
-
-  it('does not accept a renderer-supplied fingerprint for a new destination', async () => {
+  it('does not accept renderer-supplied target identity or trust', async () => {
     const { tester, run, input } = setup();
-    input.host.address = 'another.test'; input.secret = 'new-credential';
-    await tester.test(input);
-    expect(run.mock.calls[0]![0]).toMatchObject({ address: 'another.test', secret: 'new-credential' });
+    const forged = { ...input.host, address: 'different.example', fingerprint: 'untrusted', secret: 'not-needed' };
+    await tester.test({ ...input, host: forged });
     expect(run.mock.calls[0]![0].fingerprint).toBeUndefined();
+    expect(run.mock.calls[0]![0].secret).toBeUndefined();
   });
 
-  it('binds a single-use temporary trust decision to the exact tested draft', async () => {
-    const { tester, run, input } = setup();
-    run.mockResolvedValueOnce({ status: 'trust-required', stage: 'host', fingerprint: 'SHA256:new', expectedFingerprint: 'SHA256:old' });
-    const result = await tester.test(input);
-    expect(result.status).toBe('trust-required');
-    if (result.status !== 'trust-required') throw new Error('Expected challenge');
-    expect(result.address).toBe(saved.address);
-    await tester.test({ ...input, trustRequestId: result.requestId });
-    expect(run.mock.calls[1]![0].fingerprint).toBe('SHA256:new');
-    await expect(tester.test({ ...input, trustRequestId: result.requestId })).rejects.toThrow('confirmation expired');
-    await tester.test(input);
-    expect(run.mock.calls[2]![0].fingerprint).toBe('SHA256:old');
+  it('passes credentials only for the selected pinned jump or explicit proxy', async () => {
+    const { tester, run, input, source } = setup();
+    await tester.test({ host: { ...input.host, jumpHostId: 'jump' } });
+    expect(source.runtimeHost).toHaveBeenCalledWith('jump');
+    expect(run.mock.calls[0]![1]).toMatchObject({ id: 'test-jump', secret: 'saved-credential' });
+    await tester.test({ host: { ...input.host, jumpHostId: 'jump', connection: { version: 1, proxy: { enabled: true, protocol: 'https', address: 'proxy.test', port: 443, username: 'proxy' } } }, proxyPassword: 'proxy-only' });
+    expect(run.mock.calls[1]![1]).toBeUndefined();
+    expect(run.mock.calls[1]![0].credentials).toEqual({ proxyPassword: 'proxy-only' });
   });
 
-  it.each(['configuration', 'secret', 'expiry'])('invalidates trust on %s changes', async (change) => {
-    const { tester, run, input } = setup();
-    run.mockResolvedValueOnce({ status: 'trust-required', stage: 'host', fingerprint: 'SHA256:new' });
-    const result = await tester.test(input);
-    if (result.status !== 'trust-required') throw new Error('Expected challenge');
-    if (change === 'configuration') input.host.port = 2222;
-    if (change === 'secret') input.secret = 'different';
-    const clock = change === 'expiry' ? vi.spyOn(Date, 'now').mockReturnValue(result.expiresAt + 1) : undefined;
-    try { await expect(tester.test({ ...input, trustRequestId: result.requestId })).rejects.toThrow('confirmation expired'); }
-    finally { clock?.mockRestore(); }
-    expect(run).toHaveBeenCalledOnce();
-  });
-
-  it('keeps jump and target trust decisions separate across both confirmations', async () => {
-    const { tester, run, input } = setup();
-    input.host.jumpHostId = 'jump'; input.secret = 'typed-credential';
-    run.mockResolvedValueOnce({ status: 'trust-required', stage: 'jump', fingerprint: 'SHA256:jump' });
-    const jump = await tester.test(input);
-    if (jump.status !== 'trust-required') throw new Error('Expected challenge');
-    run.mockResolvedValueOnce({ status: 'trust-required', stage: 'host', fingerprint: 'SHA256:target' });
-    const target = await tester.test({ ...input, trustRequestId: jump.requestId });
-    if (target.status !== 'trust-required') throw new Error('Expected challenge');
-    await tester.test({ ...input, trustRequestId: target.requestId });
-    expect(run.mock.calls[2]![0].fingerprint).toBe('SHA256:target');
-    expect(run.mock.calls[2]![1]?.fingerprint).toBe('SHA256:jump');
-  });
-
-  it('rejects invalid input and self-referencing jump hosts before any network call', async () => {
+  it('rejects invalid ports and self-referencing jump hosts before any network call', async () => {
     const { tester, run, input } = setup();
     await expect(tester.test({ ...input, host: { ...input.host, port: 0 } })).rejects.toThrow('Invalid host settings');
     await expect(tester.test({ ...input, host: { ...input.host, jumpHostId: 'saved' } })).rejects.toThrow('direct host');

@@ -36,6 +36,8 @@
 
 已有历史查询、日志分页、环境观察、服务预检和后台停止值得保留。`submit_verification` 已从当前模型工具装配中排除；codemode 只能编排有授权的 query 工具，不能执行任意变更，这些不是需要倒退的限制。
 
+> 注：上表为审计时点快照。子代理 v1.5 P9 已退役 `upload_selected_file`、`list_selected_directory`、`read_selected_text_file` 与 `file` 工具 upload action（本地读写改走子代理 + `push_artifact` 受控推送）；远程编辑套件（read/prepare/apply/discard/restore/check/list/cleanup）为后续新增。当前工具面见 [AGENT_CURRENT_STATE_DEEP_DIVE.md](AGENT_CURRENT_STATE_DEEP_DIVE.md)。
+
 高价值缺口是**远端文件的可靠读取/差异修改/条件提交，以及跨工具一致的权限处理**，不是再加几十个程序名包装器。
 
 ## 三、本轮确认的具体问题

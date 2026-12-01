@@ -1,6 +1,8 @@
-import type { ConversationInput, ConversationInputKind, ExecutionTerminalBinding, HostEnvironmentAccess } from '@cloudhelm/core';
+import type { ConversationInput, ConversationInputKind, ExecutionTerminalBinding, HostEnvironmentAccess, SubagentSkillDocument } from '@cloudhelm/core';
 import { createAuditedRemoteReader } from './audited-remote-read.js';
 import { createBackgroundJobTool } from './background-job-tool.js';
+import { createProposeSkillTool } from './propose-skill-tool.js';
+import { createReadSkillTool } from './read-skill-tool.js';
 import { createBackgroundOperations, type BackgroundOperations } from './background-operations.js';
 import { createWorkspaceContextTools } from './workspace-context.js';
 import { decideTaskCompletion } from './task-completion.js';
@@ -8,6 +10,8 @@ import { VerificationRoundTracker } from './verification-round.js';
 import { randomUUID } from 'node:crypto';
 import type { PrivilegedTaskAccess } from './privileged-access.js';
 import { ElevationRouteMemory } from './elevation-route-memory.js';
+import { LocalAgentManager } from './local-agent-manager.js';
+import { createDelegateTools } from './delegate-tools.js';
 import { ConversationTerminalPool, type TerminalManager } from '@cloudhelm/application';
 import { BashAnalyzer, createConversationSession } from '@cloudhelm/adapters';
 import { needsTaskReviewer, resolveTaskReviewer } from './task-review-client.js';
@@ -22,7 +26,8 @@ import { observeProgressTools } from './task-progress-observer.js';
 import { ActionRecorder } from '@cloudhelm/application';
 import { createJsonlSink, withActionRecording, type JobEventNotification } from './tool-action-hook.js';
 import { RequestBudgetError, PrivilegeError, privilegeGuidance, safeDiagnostic, type ConversationSession, type SessionStorage, type DiagnosticEvent, type OperationResult, type OperationExecutor, type OperationScope, type ScriptInspector } from '@cloudhelm/core';
-import type { LocalScope, OperationView, InterruptionSource, UserInterruption, PreauthorizationScope, PublishPackageView, ReviewMode, ResumeReason, TaskStatus, TaskView } from '@cloudhelm/contracts';
+import type { LocalScope, OperationView, InterruptionSource, UserInterruption, PreauthorizationScope, PublishPackageView, ReviewMode, ResumeReason, SubagentAgentKind, SubagentAgentRecord, SubagentAnswerPayload, SubagentResourceSnapshot, TaskStatus, TaskView } from '@cloudhelm/contracts';
+import type { DelegateStatusResult, DelegateWaitResult } from '@cloudhelm/contracts';
 import { isActiveTaskStatus, mergeConnectionLosses } from '@cloudhelm/contracts';
 import type { RuntimeHost, RuntimeProfile } from '@cloudhelm/contracts/runtime';
 import { deriveInputIntent } from './task-intent.js';
@@ -32,28 +37,31 @@ import { RecoveryManager } from './recovery-manager.js';
 import { createRemoteTools } from './remote-tools.js';
 import type { RemoteToolDependencies } from './remote-tool-dependencies.js';
 import type { RemoteFileIo } from './remote-file-io.js';
+import type { SubagentPushUpload } from './subagent-push-tool.js';
 import { createFileTool } from './file-tool.js';
 import { ShellRuntime } from './shell-runtime.js';
 import { createShellTool } from './shell-tool.js';
 import { blockedOperationFeedback } from './operation-feedback.js';
-import { createTaskPrompt } from './task-prompt.js';
+import { createTaskPrompt, type McpPromptContext } from './task-prompt.js';
+import { withMcpActionRecording } from './mcp-action-recording.js';
 import { AGENT_PROMPT_PREFIX } from './agent-prompt.js';
 import { WorkJournal } from './work-journal.js';
-import { LocalFileAccess } from './local-file-access.js';
 import { LogicalContextTracker, createSetDefaultCwdTool } from './logical-context.js';
 import { classifyConnectionLoss, connectionLossText } from './connection-loss.js';
+
+const EMPTY_SUBAGENT_RESOURCES: SubagentResourceSnapshot = { mcpServers: [], skills: [] };
 
 export class TaskRunner {
   private readonly elevationRoutes = new ElevationRouteMemory();
   private activePublishPackage?: PublishPackageView;
   private profile: RuntimeProfile;
+  private subagentProfile?: RuntimeProfile;
   private readonly journal: WorkJournal;
   private readonly verification: VerificationRoundTracker;
   private controlVersion = 0;
   private readonly intents: IntentManager;
   private readonly execution: ExecutionScheduler;
   private readonly recovery: RecoveryManager;
-  private readonly localFiles: LocalFileAccess;
   private readonly analyzer = new BashAnalyzer();
   private readonly reviews = new TaskReviewLifetime();
   private agent?: ConversationSession;
@@ -70,6 +78,7 @@ export class TaskRunner {
   private readonly logicalContexts: LogicalContextTracker;
   private readonly recorder: ActionRecorder;
   private readonly shell: ShellRuntime;
+  private readonly localAgents: LocalAgentManager;
 
   constructor(
     readonly task: TaskView,
@@ -89,7 +98,10 @@ export class TaskRunner {
     private readonly readRemoteFile?: (hostId: string, path: string, cwd: string | undefined, signal?: AbortSignal, maxBytes?: number) => Promise<import('./remote-tool-dependencies.js').RemoteFileSnapshot>,
     private readonly verifyDefaultCwd?: (hostId: string, path: string) => Promise<{ canonical: string } | { failed: true }>,
     private readonly probeExec?: (hostId: string, command: string) => Promise<{ exitCode: number; output: string }>,
-    private readonly fileIo?: RemoteFileIo
+    private readonly fileIo?: RemoteFileIo,
+    private readonly subagentUpload?: SubagentPushUpload,
+    private readonly subagentResourcesProvider?: () => { resources: SubagentResourceSnapshot; mainAgentMcp: boolean },
+    subagentProfile?: RuntimeProfile
   ) {
     const unobservedConnection = randomUUID();
     this.terminalPool = new ConversationTerminalPool(task.id, terminal, openTerminal, (hostId) => {
@@ -160,8 +172,35 @@ export class TaskRunner {
       abortAgent: () => { this.agent?.abort(); }
     });
     this.profile = profile;
+    this.subagentProfile = subagentProfile;
     this.requestCount = task.requestCount;
     this.budget = new TaskRequestBudget(task.id, signals.budget);
+    this.localAgents = new LocalAgentManager({
+      taskId: task.id,
+      storageDirectory: () => this.storage?.directory,
+      profile: () => this.subagentProfile ?? this.profile,
+      reserve: async (attempt, signal) => {
+        const budget = await this.budget.reserve(attempt, signal);
+        this.requestCount = Math.max(this.requestCount, budget.totalUsed);
+        this.signals.event({ type: 'task-status', taskId: this.task.id, status: this.status, requestCount: this.requestCount });
+      },
+      assertTaskActive: () => this.assertRemoteActive(),
+      hostExists: (hostId) => this.hosts.some((host) => host.id === hostId),
+      localScopes: () => this.task.localScopes ?? [],
+      downloadDirectory: () => this.storage ? `${this.storage.directory.replace(/[\\/]+$/u, '')}/downloads` : undefined,
+      resources: () => this.currentResources(),
+      event: (event) => this.signals.event(event),
+      parentTurnActive: () => this.agent?.isStreaming === true,
+      diagnostic: (event) => this.diagnostic(event),
+      ...(this.subagentUpload ? { push: {
+        upload: this.subagentUpload,
+        ensureTerminal: (hostId) => this.ensureTerminal(hostId),
+        scope: (host, terminalId, cwd) => this.scope(host, terminalId, cwd),
+        runOperation: (gate, operation, signal, label) => this.execution.runOperation(gate, operation, signal, label),
+        createGate: (executor) => this.execution.createGate(executor),
+        hostOf: (hostId) => this.hosts.find((host) => host.id === hostId)
+      } } : {})
+    });
     this.recovery = new RecoveryManager({
       hosts: this.hosts, terminal, terminalPool: this.terminalPool, budget: this.budget,
       agent: () => this.agent,
@@ -188,7 +227,6 @@ export class TaskRunner {
       this.signals.event({ type: 'operation', value: operation });
       this.publishExecution();
     }, () => this.verificationOperations(), () => this.verification.id, task.report);
-    this.localFiles = new LocalFileAccess(task.localScopes ?? []);
     this.recorder = new ActionRecorder(
       storage ? createJsonlSink(`${storage.directory.replace(/[\\/]+$/u, '')}/actions.jsonl`,
         (error) => this.diagnostic({ event: 'action-recorder.sink-failed', error: String(error), level: 'error' })) : undefined,
@@ -201,10 +239,27 @@ export class TaskRunner {
       assertActive: () => this.assertRemoteActive(), probeExec });
   }
 
+  /** W4: shared resource snapshot getters — one provider feeds subagents, the
+   *  skills index and the direct-MCP prompt context alike. */
+  private selectedSkills: readonly string[] = [];
+  private currentResources(): SubagentResourceSnapshot {
+    const resources = this.subagentResourcesProvider?.().resources ?? EMPTY_SUBAGENT_RESOURCES;
+    const selected = this.task.mcpConnectorIds;
+    return { mcpServers: selected === undefined ? resources.mcpServers : resources.mcpServers.filter(({ id }) => selected.includes(id)),
+      skills: resources.skills.filter(({ id, disableModelInvocation }) => !disableModelInvocation || this.selectedSkills.includes(id)) };
+  }
+  private currentSkills(): SubagentSkillDocument[] {
+    return this.currentResources().skills;
+  }
+  private mcpPromptContext(): McpPromptContext {
+    const current = this.subagentResourcesProvider?.();
+    return { direct: current?.mainAgentMcp === true, servers: this.currentResources().mcpServers };
+  }
+
   private async initializeSession(thinkingLevel?: import('@cloudhelm/core').ThinkingLevel): Promise<void> {
     const gate = this.execution.createGate();
     const selectElevation = this.privileged?.selectElevation;
-    const remoteDeps: RemoteToolDependencies = { hosts: this.hosts, localFiles: this.localFiles,
+    const remoteDeps: RemoteToolDependencies = { hosts: this.hosts,
       taskId: this.task.id, controlledFiles: this.executor.supportsFileTransactions, fileBinding: () => this.requestGeneration(), fileOperations: () => this.operationViews(),
       refused: (tool, code) => this.diagnostic({ event: 'tool.refused', tool, errorCode: code }),
       background: (signal, run) => this.background.withLifetime(signal, run),
@@ -240,9 +295,13 @@ export class TaskRunner {
     const remoteTools = [...createRemoteTools(remoteDeps, gate),
       ...(this.fileIo ? [createFileTool(remoteDeps, gate, { io: this.fileIo,
         downloadDirectory: this.storage ? `${this.storage.directory.replace(/[\\/]+$/u, '')}/downloads` : undefined })] : [])];
-    const currentSystemPrompt = createTaskPrompt(this.task, this.hosts, () => this.operationViews(), () => this.verificationOperations(), this.privileged, () => this.journal.hasReport(), () => this.intents.snapshot(), () => this.journal.submissionClosed(), this.environment);
+    // W4: one snapshot per session creation — the direct-MCP switch and the
+    // connector list only take effect for newly created conversations.
+    const mcp = this.mcpPromptContext();
+    const currentSystemPrompt = createTaskPrompt(this.task, this.hosts, () => this.operationViews(), () => this.verificationOperations(), this.privileged, () => this.journal.hasReport(), () => this.intents.snapshot(), () => this.journal.submissionClosed(), this.environment, () => !!this.storage, () => this.currentSkills(), () => mcp);
     this.agent = await createConversationSession({
       thinkingLevel, profile: this.profile, storage: this.storage,
+      mcpServers: mcp.direct ? mcp.servers : undefined,
       inputSelected: (input) => this.intents.inputSelected(input), inputDelivered: (id, entryId) => this.intents.inputDelivered(id, entryId),
       inputHistoryAllowed: (id) => this.intents.inputHistoryAllowed(id),
       queryReferenceAllowed: (id) => this.execution.hasOperation(id) || this.hosts.some((host) => host.id === id)
@@ -260,6 +319,10 @@ export class TaskRunner {
         createGate: (executor) => this.execution.createGate(executor) }),
         ...createWorkspaceContextTools(this.task.id, this.hosts, () => this.operationViews(), this.environment, () => this.assertRemoteActive(),
           () => this.shell.jobSummaries()),
+        ...createDelegateTools(this.localAgents, { storageAvailable: () => !!this.storage }),
+        createReadSkillTool(() => this.currentSkills()),
+        createProposeSkillTool(() => this.assertRemoteActive(), (draft) =>
+          this.signals.event({ type: 'skill-draft-proposed', taskId: this.task.id, draft, origin: 'main' })),
         ...this.journal.tools().filter((tool) => tool.name !== 'submit_verification')], this.progress, () => this.operationViews()),
         { taskId: this.task.id, recorder: this.recorder, jobEvents: () => this.drainJobEvents() }),
       clarification: { ask: (id, questions, signal) => {
@@ -290,10 +353,10 @@ export class TaskRunner {
           model: { provider: profile.provider, modelId: profile.modelId }, purpose, roundId, logicalRequestId: attempt.logicalRequestId, attempt: attempt.attempt, transport: attempt.transport, request: this.requestCount, createdAt: Date.now() });
         this.signals.event({ type: 'task-status', taskId: this.task.id, status: this.status, requestCount: this.requestCount });
       },
-      event: taskSessionEvents(this.task.id, { event: (event) => this.signals.event(event), usageBudget: () => this.agent ? this.preparationSnapshot().budget : undefined,
+      event: withMcpActionRecording(this.recorder, this.task.id, taskSessionEvents(this.task.id, { event: (event) => this.signals.event(event), usageBudget: () => this.agent ? this.preparationSnapshot().budget : undefined,
         request: () => ({ count: this.requestCount, started: this.requestStarted }), activity: () => this.publishExecution(),
         compactionFailed: (error) => { if (this.status === 'running') this.setStatus('paused', error); },
-        diagnostic: (event) => this.diagnostic(event), replay: (record) => this.signals.replay?.(record), turnEnd: () => this.progress.endTurn() })
+        diagnostic: (event) => this.diagnostic(event), replay: (record) => this.signals.replay?.(record), turnEnd: () => this.progress.endTurn() }))
     });
   }
 
@@ -305,6 +368,7 @@ export class TaskRunner {
   async start(restored = false, thinkingLevel?: import('@cloudhelm/core').ThinkingLevel, document?: import('@cloudhelm/core').MessageDocument, initialMessage?: string, intent?: string): Promise<void> {
     const version = this.controlVersion;
     if (!restored) this.setStatus('running');
+    this.selectedSkills = restored ? [] : document?.skills?.map(({ id }) => id) ?? [];
     await this.initializeSession(thinkingLevel);
     if (!this.agent) throw new Error('对话初始化未完成');
     const interrupted = version !== this.controlVersion;
@@ -316,11 +380,26 @@ export class TaskRunner {
       if (this.status === 'running') this.finishRun();
     } catch (error) {
       if (this.status === 'running') this.setStatus('failed', error instanceof Error ? error.message : String(error), 'model');
-    }
+    } finally { this.selectedSkills = []; }
   }
 
   answerClarification(id: string, answers: unknown): void { this.intents.answerClarification(id, answers); }
   cancelClarification(id: string): void { this.intents.cancelClarification(id); }
+
+  spawnSubagent(briefing: string, targetHostId: string, kind: SubagentAgentKind): { agentId: string } {
+    return this.localAgents.spawn({ briefing, targetHostId, kind });
+  }
+  sendSubagent(agentId: string, message: string): Promise<'answered' | 'running'> {
+    return this.localAgents.send(agentId, message);
+  }
+  killSubagent(agentId: string): void { this.localAgents.kill(agentId); }
+  waitSubagent(agentId: string, timeoutSeconds?: number): Promise<DelegateWaitResult> {
+    const seconds = Math.max(1, Math.min(300, timeoutSeconds ?? 60));
+    return this.localAgents.wait(agentId, seconds * 1000);
+  }
+  statusSubagent(agentId: string): DelegateStatusResult { return this.localAgents.status(agentId); }
+  answerSubagent(answer: SubagentAnswerPayload): 'answered' { return this.localAgents.answer(answer); }
+  subagentAgentRecords(): SubagentAgentRecord[] { return this.localAgents.records(); }
 
   preparationSnapshot(scopes: LocalScope[] = [], pendingIntent?: import('@cloudhelm/contracts').TaskIntentState): PreparationSnapshot {
     return taskContextSnapshot({ agent: this.agent, task: this.task, hosts: this.hosts, scopes, environment: this.environment,
@@ -349,11 +428,12 @@ export class TaskRunner {
   private async continueWithMessage(agent: ConversationSession, text: string, document?: import('@cloudhelm/core').MessageDocument): Promise<void> {
     try {
       await this.recovery.recoveryPreamble(agent);
+      this.selectedSkills = document?.skills?.map(({ id }) => id) ?? [];
       await agent.prompt(text, document);
       if (this.status === 'running') this.finishRun();
     } catch (error) {
       if (this.status === 'running') this.setStatus('failed', error instanceof Error ? error.message : String(error), 'model');
-    }
+    } finally { this.selectedSkills = []; }
   }
 
   pause(): void {
@@ -393,6 +473,7 @@ export class TaskRunner {
 
   async close(): Promise<void> {
     this.reviews.close();
+    this.localAgents.shutdown();
     await this.agent?.abort();
     await this.agent?.waitForIdle();
     this.dispose();
@@ -400,6 +481,7 @@ export class TaskRunner {
 
   /** Releases the task's terminals after the conversation has been deleted. */
   dispose(): void {
+    this.localAgents.shutdown();
     this.invalidateElevation();
     this.reviews.close();
     this.intents.disposeInputQueue();
@@ -482,7 +564,7 @@ export class TaskRunner {
 
   /** Completed background-job notifications that ride along on the next tool result. */
   private drainJobEvents(): JobEventNotification[] {
-    return this.shell.drainJobEvents();
+    return [...this.shell.drainJobEvents(), ...this.localAgents.drainJobEvents()];
   }
 
   private assertRemoteActive(): void {
@@ -562,6 +644,11 @@ export class TaskRunner {
       ...profile.reviewer, revision: Math.max(profile.reviewer.revision, (this.profile.reviewer?.revision ?? 0) + 1)
     } : undefined };
   }
+
+  /** Settings-driven subagent model override (v1.5 P10); affects only future
+   * spawns — already-running subagents keep their session model. An absent
+   * profile reverts to inheriting the conversation model. */
+  setSubagentModel(profile?: RuntimeProfile): void { this.subagentProfile = profile; }
 
   isRunning(): boolean { return ['running', 'waiting-review', 'waiting-user', 'recovering'].includes(this.status); }
 

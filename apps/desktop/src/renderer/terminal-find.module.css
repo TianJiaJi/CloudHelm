@@ -1,0 +1,6 @@
+.bar { position: absolute; z-index: 3; top: 8px; right: 10px; display: flex; align-items: center; gap: 4px; max-width: calc(100% - 20px); padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--panel); color: var(--muted); box-shadow: var(--shadow-2); }
+.bar > svg { margin-left: 4px; }
+.bar > input { width: 164px; min-width: 0; font-size: 12px; }
+.bar > button { padding: 5px; flex: none; }
+.next svg { transform: rotate(180deg); }
+.bar > small { white-space: nowrap; }

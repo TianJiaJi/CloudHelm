@@ -8,6 +8,7 @@ import { onDemandAuthHandler, type SshLoginChallenge } from './ssh-authenticatio
 export { SshAuthenticationError } from './ssh-authentication.js';
 export type { SshLoginPrompt, SshLoginChallenge } from './ssh-authentication.js';
 import { openSshProxy } from './ssh-proxy.js';
+import { probeSshHandshake, type ProbeKeyState } from './ssh-reachability.js';
 import type { Socket } from 'node:net';
 import type { SshConnectionSettings, SshCredentials, NativeStartTarget } from '@cloudhelm/core';
 import { startManualKeepalive } from './manual-session.js';
@@ -182,6 +183,14 @@ export class SshTransport {
     catch (error) { socket?.end(); throw error; }
     if (signal?.aborted) { client.end(); signal.throwIfAborted(); }
     this.registerConnection(host.id, client, host.username);
+  }
+
+  async probe(host: SshHost, proxyPassword: string | undefined, jumpId: string | undefined, signal: AbortSignal): Promise<ProbeKeyState> {
+    const jump = jumpId ? this.connections.get(jumpId) : undefined;
+    if (jumpId && !jump) throw new Error('SSH jump connection unavailable');
+    const socket = jump ? await forwardSocket(jump, host, signal) : undefined;
+    try { return await probeSshHandshake(host, socket, proxyPassword, signal); }
+    finally { socket?.end(); }
   }
 
   private registerConnection(hostId: string, client: Client, loginAs: string): void {
@@ -387,16 +396,20 @@ export class SshTransport {
     }
   }
 
-  private async withSftp<T>(hostId: string, action: (sftp: SFTPWrapper, assertActive: () => void) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  private async withSftp<T>(hostId: string, action: (sftp: SFTPWrapper, assertActive: () => void, touch?: () => void) => Promise<T>,
+    signal?: AbortSignal, timeoutMs?: number, activityTimeoutMs?: number): Promise<T> {
     const client = this.connections.get(hostId);
     if (!client) throw new Error('Host is not connected');
-    return withSftpSession(client, action, { signal, isCurrent: () => this.connections.get(hostId) === client });
+    return withSftpSession(client, action, { signal, timeoutMs, activityTimeoutMs, isCurrent: () => this.connections.get(hostId) === client });
   }
 
   /** Client-side SFTP scope for controlled file transactions; expiry or a
-   * connection change revokes all later I/O inside the action. */
-  async withSftpSession<T>(hostId: string, action: (sftp: SFTPWrapper, assertActive: () => void) => Promise<T>, signal?: AbortSignal): Promise<T> {
-    return this.withSftp(hostId, action, signal);
+   *  connection change revokes all later I/O inside the action. Activity
+   *  mode (activityTimeoutMs) replaces the fixed deadline for unbounded
+   *  streaming transfers: only a stall without chunk progress expires. */
+  async withSftpSession<T>(hostId: string, action: (sftp: SFTPWrapper, assertActive: () => void, touch?: () => void) => Promise<T>,
+    signal?: AbortSignal, timeoutMs?: number, activityTimeoutMs?: number): Promise<T> {
+    return this.withSftp(hostId, action, signal, timeoutMs, activityTimeoutMs);
   }
 
   private async checkSafeParent(sftp: SFTPWrapper, absolutePath: string): Promise<void> {

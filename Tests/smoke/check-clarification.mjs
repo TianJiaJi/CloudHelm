@@ -1,5 +1,6 @@
 /* global window, document */
 import assert from 'node:assert/strict';
+import { openSshHistory } from './open-ssh-history.mjs';
 
 export async function checkClarification(page, screenshot) {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -49,6 +50,7 @@ export async function checkClarification(page, screenshot) {
   await screenshot('clarification-dark.png');
   // Remount the conversation to verify drafts are retained while switching tabs/conversations.
   await page.getByRole('button', { name: '新对话', exact: true }).click();
+  await openSshHistory(page);
   await page.getByRole('button', { name: /配置部署方式/ }).click();
   assert.equal(await card.getByRole('textbox').inputValue(), '先部署到预发布环境');
   await card.getByRole('button', { name: '提交并继续' }).click();

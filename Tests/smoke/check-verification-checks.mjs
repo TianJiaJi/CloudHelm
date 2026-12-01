@@ -1,5 +1,6 @@
 /* global window, structuredClone */
 import assert from 'node:assert/strict';
+import { openSshHistory } from './open-ssh-history.mjs';
 
 export async function checkVerificationChecks(page, screenshot) {
   await page.reload();
@@ -21,12 +22,13 @@ export async function checkVerificationChecks(page, screenshot) {
     window.fixture.reportUISnapshot = snapshot;
     window.fixture.inject({ type: 'snapshot', value: structuredClone(snapshot) });
   });
+  await openSshHistory(page);
   await page.getByRole('button', { name: /检查项展示回归/u }).click();
   const panel = page.locator('aside[class*="agentPanel"]');
   assert.equal(await panel.getByText('本轮结果', { exact: true }).count(), 0, 'No second result card');
   assert.equal(await panel.getByText('历史报告 · 模型判断', { exact: true }).count(), 0, 'Evidence is not appended to the answer');
   await panel.getByRole('button', { name: '展开对话详情', exact: true }).click();
-  const details = page.locator('section[class*="reportPage"]');
+  const details = page.locator('section[class*="reportPage"]:visible');
   await details.getByText('历史报告 · 模型判断', { exact: true }).waitFor();
   for (const text of ['历史模型判断：通过 · 文件状态', '历史模型判断：失败 · 应用健康', '历史模型判断：无法确定 · 外部入口']) await details.getByText(text, { exact: true }).waitFor();
   await details.getByText('观察：HTTP 503', { exact: true }).waitFor();
@@ -69,7 +71,7 @@ async function checkVerificationV3(page, panel, screenshot) {
   });
   assert.equal(await panel.getByText('本轮结果', { exact: true }).count(), 0);
   assert.equal(await panel.getByRole('button', { name: '继续核验', exact: true }).count(), 0);
-  const details = page.locator('section[class*="reportPage"]');
+  const details = page.locator('section[class*="reportPage"]:visible');
   await details.getByText('执行证据', { exact: true }).waitFor();
   await screenshot('result-no-duplicate-card.png');
   await details.getByText('具体检查（1）', { exact: true }).click();

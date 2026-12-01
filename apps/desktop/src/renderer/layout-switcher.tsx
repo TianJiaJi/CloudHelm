@@ -1,19 +1,24 @@
-import { SegmentedControl } from './ui/index.js';
 import { Icon } from './ui/icon.js';
 import { useUi } from './store.js';
 import styles from './layout-switcher.module.css';
 
-/**
- * Top-left layout switch. Renders at identical coordinates in both layouts
- * (first row of each sidebar, same height and padding as the old brand row);
- * the logo lives inside the control, so the app has no separate brand element.
- */
+const modes = [{ id: 'ssh', label: 'SSH', icon: 'terminal' }, { id: 'agent', label: 'Agent', icon: 'sparkles' }] as const;
+
 export function LayoutSwitcher(): React.JSX.Element {
   const layoutMode = useUi((state) => state.layoutMode);
-  return <div className={styles.switcher}>
-    <span className={styles.logo} aria-hidden="true"><Icon name="terminal" size={15} /></span>
-    <SegmentedControl ariaLabel="界面布局模式" size="compact" value={layoutMode}
-      options={[{ value: 'ssh', label: 'SSH', icon: 'terminal' }, { value: 'agent', label: 'Agent', icon: 'sparkles' }]}
-      onValueChange={(mode) => useUi.getState().setLayoutMode(mode)} />
+  return <div className={styles.switcher} role="radiogroup" aria-label="界面布局模式" data-mode={layoutMode}
+    onKeyDown={(event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? 'ssh' : event.key === 'End' ? 'agent' : layoutMode === 'ssh' ? 'agent' : 'ssh';
+      event.currentTarget.querySelector<HTMLButtonElement>(`[data-value="${next}"]`)?.focus();
+      if (next !== layoutMode) useUi.getState().setLayoutMode(next);
+    }}>
+    <span className={styles.indicator} aria-hidden="true" />
+    {modes.map(({ id, label, icon }) => <button type="button" key={id} className={styles.option} role="radio"
+      data-value={id} aria-checked={id === layoutMode} tabIndex={id === layoutMode ? 0 : -1}
+      onClick={() => { if (id !== layoutMode) useUi.getState().setLayoutMode(id); }}>
+      <span className={styles.glyph}><Icon name={icon} size={13} /></span>{label}
+    </button>)}
   </div>;
 }

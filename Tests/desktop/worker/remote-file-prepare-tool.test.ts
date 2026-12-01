@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
-import { LocalFileAccess } from '../../../apps/desktop/src/worker/local-file-access.js';
 import type { RemoteToolDependencies } from '../../../apps/desktop/src/worker/remote-tool-dependencies.js';
 import { createRemoteFilePrepareTool } from '../../../apps/desktop/src/worker/remote-file-prepare-tool.js';
 
@@ -10,7 +9,7 @@ function fixture(source = 'port=80\n') {
   const host = { id: 'host', label: 'fixture', username: 'user', policyRevision: 1, protectedPaths: [] } as unknown as RuntimeHost;
   const snapshot = { content: source, bytes: Buffer.byteLength(source), truncated: false, redacted: false, sha256, mode: 0o640, uid: 1, gid: 2 };
   const readRemoteFile = vi.fn<NonNullable<RemoteToolDependencies['readRemoteFile']>>(async () => snapshot), runOperation = vi.fn(), ensureTerminal = vi.fn();
-  const tool = createRemoteFilePrepareTool({ hosts: [host], localFiles: new LocalFileAccess([]), readRemoteFile,
+  const tool = createRemoteFilePrepareTool({ hosts: [host], readRemoteFile,
     runOperation, ensureTerminal, scope: vi.fn() });
   const args = { hostId: 'host', path: '/srv/config', expectedSha256: sha256, oldText: '80', newText: '90' };
   return { tool, args, host, snapshot, readRemoteFile, runOperation, ensureTerminal };

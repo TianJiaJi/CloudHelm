@@ -30,10 +30,14 @@ export interface RemoteFileRangeRead {
 export interface RemoteFileListResult {
   entries: RemoteFileEntry[];
   truncated: boolean;
+  /** Opaque cursor for the next page; absent when the listing is complete. */
+  nextCursor?: string;
 }
 
 export interface RemoteFileDownloadOptions {
-  maxBytes: number;
+  /** Optional transport ceiling; absent means unbounded — the link and disk are
+   *  the only limits, an SFTP stall trips the activity timeout instead. */
+  maxBytes?: number;
   sink: (chunk: Buffer) => Promise<void>;
   signal?: AbortSignal;
 }
@@ -51,11 +55,14 @@ export interface RemoteFileDownloadResult {
 export interface RemoteFileIo {
   stat(hostId: string, path: string, sessionId?: string): Promise<RemoteFileStat | undefined>;
   readRange(hostId: string, path: string, offset: number, maxBytes: number, sessionId?: string): Promise<RemoteFileRangeRead | undefined>;
-  list(hostId: string, path: string, sessionId?: string): Promise<RemoteFileListResult | undefined>;
+  list(hostId: string, path: string, sessionId?: string, cursor?: string): Promise<RemoteFileListResult | undefined>;
   download(hostId: string, path: string, options: RemoteFileDownloadOptions, sessionId?: string): Promise<RemoteFileDownloadResult>;
 }
 
 const CHUNK_BYTES = 64 * 1024;
+/** A streaming transfer only fails when the link stops making progress for
+ *  this long; there is no total transfer deadline and no size ceiling. */
+const TRANSFER_ACTIVITY_TIMEOUT_MS = 60_000;
 
 const lstatOptional = (sftp: SFTPWrapper, remotePath: string): Promise<Stats | undefined> =>
   new Promise((resolve, reject) => sftp.lstat(remotePath, (error, stat) => {
@@ -115,10 +122,11 @@ export function createRemoteFileIo(deps: RemoteFileIoDeps): RemoteFileIo {
   const requireReadable = (host: RuntimeHost, target: string): void => {
     assertRemoteReadAllowed(target, host.protectedReadPaths ?? host.protectedPaths);
   };
-  const withSftp = <T>(hostId: string, sessionId: string | undefined, work: (sftp: SFTPWrapper) => Promise<T>): Promise<T> => {
-    if (sessionId === undefined) return deps.ssh.withSftpSession(hostId, (sftp) => work(sftp));
+  const withSftp = <T>(hostId: string, sessionId: string | undefined,
+    work: (sftp: SFTPWrapper, touch?: () => void) => Promise<T>, activityTimeoutMs?: number): Promise<T> => {
+    if (sessionId === undefined) return deps.ssh.withSftpSession(hostId, (sftp, _assertActive, touch) => work(sftp, touch), undefined, undefined, activityTimeoutMs);
     if (!deps.privileged) throw new RemoteFileIoError('root-channel-unavailable', 'Root file channel unavailable');
-    return deps.privileged.rootSftp(deps.taskId, sessionId, hostId, (sftp) => work(sftp));
+    return deps.privileged.rootSftp(deps.taskId, sessionId, hostId, (sftp, _assertActive, touch) => work(sftp, touch), activityTimeoutMs);
   };
   const requireOffset = (offset: number): void => {
     if (!Number.isSafeInteger(offset) || offset < 0) throw new RemoteFileIoError('invalid-path', 'Invalid read offset');
@@ -159,30 +167,33 @@ export function createRemoteFileIo(deps: RemoteFileIoDeps): RemoteFileIo {
         }
       });
     },
-    async list(hostId, path, sessionId) {
+    async list(hostId, path, sessionId, cursor) {
       hostOf(hostId);
+      if (cursor !== undefined && (!/^\d{1,9}$/u.test(cursor))) throw new RemoteFileIoError('invalid-path', 'Invalid listing cursor');
+      const start = cursor === undefined ? 0 : Number(cursor);
       return withSftp(hostId, sessionId, async (sftp) => {
         const stat = await lstatOptional(sftp, path);
         if (!stat) return undefined;
         requireDirectory(stat, path);
         const raw = await readdirDirectory(sftp, path);
-        const capped = raw.slice(0, FILE_LIST_MAX_ENTRIES);
-        const entries = capped.map((item) => ({ name: item.filename, ...toStat(item.attrs) }));
-        return { entries, truncated: raw.length > entries.length };
+        const page = raw.slice(start, start + FILE_LIST_MAX_ENTRIES);
+        const entries = page.map((item) => ({ name: item.filename, ...toStat(item.attrs) }));
+        const nextCursor = start + page.length < raw.length ? String(start + page.length) : undefined;
+        return { entries, truncated: nextCursor !== undefined, nextCursor };
       });
     },
     async download(hostId, path, options, sessionId) {
       requireReadable(hostOf(hostId), path);
-      return withSftp(hostId, sessionId, async (sftp) => {
+      return withSftp(hostId, sessionId, async (sftp, touch) => {
         const stat = await lstatOptional(sftp, path);
         if (!stat) throw new RemoteFileIoError('path-not-found', `Path not found: ${path}`);
         requireRegularFile(stat, path);
-        if (stat.size > options.maxBytes) throw new RemoteFileIoError('file-too-large', `File exceeds download budget: ${path}`);
+        if (options.maxBytes !== undefined && stat.size > options.maxBytes) throw new RemoteFileIoError('file-too-large', `File exceeds download budget: ${path}`);
         const handle = await openFile(sftp, path);
         try {
           const live = await fstatFile(sftp, handle);
           requireRegularFile(live, path);
-          if (live.size > options.maxBytes) throw new RemoteFileIoError('file-too-large', `File exceeds download budget: ${path}`);
+          if (options.maxBytes !== undefined && live.size > options.maxBytes) throw new RemoteFileIoError('file-too-large', `File exceeds download budget: ${path}`);
           const hash = createHash('sha256');
           let position = 0, total = 0;
           while (position < live.size) {
@@ -191,6 +202,7 @@ export function createRemoteFileIo(deps: RemoteFileIoDeps): RemoteFileIo {
             const buffer = Buffer.alloc(want);
             const bytesRead = await readFileChunk(sftp, handle, buffer, want, position);
             if (bytesRead <= 0) throw new RemoteFileIoError('file-too-large', 'Download ended before the file was fully read');
+            touch?.();
             const chunk = bytesRead === want ? buffer : buffer.subarray(0, bytesRead);
             hash.update(chunk);
             await options.sink(chunk);
@@ -201,7 +213,7 @@ export function createRemoteFileIo(deps: RemoteFileIoDeps): RemoteFileIo {
         } finally {
           await closeFile(sftp, handle).catch(() => undefined);
         }
-      });
+      }, TRANSFER_ACTIVITY_TIMEOUT_MS);
     },
   };
 }

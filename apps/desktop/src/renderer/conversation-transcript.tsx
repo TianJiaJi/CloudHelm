@@ -1,7 +1,9 @@
 import { memo, useState } from 'react';
-import type { AppSnapshot, ReasoningProgress, TaskView, TextProgress } from '@cloudhelm/contracts';
+import type { AppSnapshot, ReasoningProgress, SubagentActionEvent, SubagentAgentRecord, TaskView, TextProgress } from '@cloudhelm/contracts';
 import { conversationTimeline, type TimelineEntry } from './conversation-timeline.js';
 import { conversationTurns, type ConversationTurn } from './conversation-turns.js';
+import { SubagentAgentCard, SubagentAgentCards, subagentRecordIsLive } from './subagent-agent-card.js';
+import { assignSubagentRecordsToTurns } from './subagent-turn-assignment.js';
 import { AgentPlan, AssistantIdentity, OperationActivity } from './agent-panel-parts.js';
 import { ClarificationCard } from './clarification-card.js';
 import { ReasoningContent } from './reasoning-content.js';
@@ -47,9 +49,10 @@ function Entry({ entry, conversation, report }: {
   return <aside className={styles.systemNotice}><Icon name="chat" size={13} /><div><strong>系统通知</strong><p>{message.text}</p></div></aside>;
 }
 
-function Turn({ turn, conversation, report, activity, approvalOperations, liveText, reasoning }: {
+function Turn({ turn, conversation, report, activity, approvalOperations, liveText, reasoning, agents, agentActions }: {
   turn: ConversationTurn; conversation: TaskView; report(error: string): void; activity?: string;
   approvalOperations: ReadonlySet<string>; liveText?: TextProgress; reasoning?: ReasoningProgress;
+  agents?: SubagentAgentRecord[]; agentActions: Record<string, SubagentActionEvent[]>;
 }): React.JSX.Element {
   const [expanded, setExpanded] = useState<boolean>();
   const { answer, process, following, processNeedsAttention, responseId, streaming, interrupted, text } = presentTurn(turn, approvalOperations, liveText);
@@ -64,7 +67,7 @@ function Turn({ turn, conversation, report, activity, approvalOperations, liveTe
   return <section className={styles.turn} data-turn={turn.key}>
     {turn.input && <Entry entry={turn.input} conversation={conversation} report={report} />}
     {turn.supplements.map((entry) => <Entry key={entry.key} entry={entry} conversation={conversation} report={report} />)}
-    {(text || hasProcess || activity || following.length > 0) && <div className={styles.turnContent}>
+    {(text || hasProcess || activity || following.length > 0 || !!agents?.length) && <div className={styles.turnContent}>
       <AssistantIdentity />
       {hasProcess ? <details className={styles.turnProcess} open={processExpanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
         <summary><Icon name="chevron" size={13} /><span>{activity ?? finishedLabel}</span>
@@ -80,6 +83,8 @@ function Turn({ turn, conversation, report, activity, approvalOperations, liveTe
         </div>}
       </details> : activity ? <div className={styles.liveStatus} role="status"><span className={styles.activityPulse} aria-hidden="true" />{activity}</div> : null}
       {receipt && <p className={styles.interactionReceipt} role="status">{receipt}</p>}
+      {!!agents?.length && agents.map((record) => <SubagentAgentCard key={record.agentId} record={record}
+        actions={agentActions[record.agentId] ?? []} report={report} />)}
       {!!text && <AssistantReply key={responseId} text={text} streaming={streaming} interrupted={interrupted} report={report} />}
       {following.length > 0 && <div className={styles.attention}>{following.map((entry) => <Entry key={entry.key} entry={entry} conversation={conversation} report={report} />)}</div>}
     </div>}
@@ -101,7 +106,13 @@ export function ConversationTranscript({ snapshot, conversation, report, activit
     liveReasoning: !!(reasoning?.reasoning.status === 'streaming' || liveText && !liveText.status) });
   if (!turns.length && (activity || liveText || reasoning)) turns.push({ key: 'earlier-context', entries: [], supplements: [], foldable: false, operationCount: 0, messageCount: 0, riskCount: 0, latest: true });
   const approvalOperations = new Set(approvals.map((request) => request.operationId));
+  const agentRecords = (snapshot.subagentAgents ?? []).filter((record) => record.taskId === conversation.id);
+  const agentActions = snapshot.subagentActions ?? {};
+  const { byTurn, unmatched } = assignSubagentRecordsToTurns(turns, agentRecords.filter((record) => !subagentRecordIsLive(record)));
+  const tailAgents = [...unmatched, ...agentRecords.filter(subagentRecordIsLive)];
   return <>{turns.map((turn) => <Turn key={`${conversation.id}:${turn.key}`} turn={turn} conversation={conversation}
     report={report} approvalOperations={approvalOperations} activity={turn.latest ? activity : undefined}
-    liveText={turn.latest ? liveText : undefined} reasoning={turn.latest ? reasoning : undefined} />)}</>;
+    liveText={turn.latest ? liveText : undefined} reasoning={turn.latest ? reasoning : undefined}
+    agents={byTurn.get(turn.key)} agentActions={agentActions} />)}
+    <SubagentAgentCards records={tailAgents} actions={agentActions} report={report} /></>;
 }

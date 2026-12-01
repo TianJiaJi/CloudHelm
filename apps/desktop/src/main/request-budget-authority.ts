@@ -40,7 +40,7 @@ export class RequestBudgetAuthority {
   /** preparationId is accepted only after the broker authorizes the live job. */
   reserve(taskId: string, roundId: string, request: ModelRequestAttempt, preparationId?: string): { budget: RequestBudgetState; duplicate: boolean } {
     assertModelRequestAttempt(request);
-    if (request.purpose !== 'conversation' && request.purpose !== 'compaction') throw new RequestBudgetError('budget-invalid');
+    if (request.purpose !== 'conversation' && request.purpose !== 'compaction' && request.purpose !== 'subagent') throw new RequestBudgetError('budget-invalid');
     const budget = this.current(taskId);
     const { task, stored } = this.read(taskId);
     if (budget.roundId !== roundId) stale();

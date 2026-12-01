@@ -3,19 +3,13 @@ import { controlledFileTools } from './controlled-file-tools.js';
 import { createServiceTool } from './service-tool.js';
 import { createRemoteFilePrepareTool } from './remote-file-prepare-tool.js';
 import { createPublishPackageTool } from './publish-package-tool.js';
-import { createHash, randomUUID } from 'node:crypto';
 import { OutputRedactor, redactOutput, type BusinessTool } from '@cloudhelm/core';
 import { Type, type Static } from 'typebox';
-import { createSelectedReadTool } from '@cloudhelm/adapters';
 import type { SafetyGate } from '@cloudhelm/application';
 import type { RemoteToolDependencies } from './remote-tool-dependencies.js';
 import { AdjudicationSchema } from '@cloudhelm/contracts';
 import { blockedOperationFeedback } from './operation-feedback.js';
 
-
-function outOfScope() {
-  return { content: [{ type: 'text' as const, text: 'Host is outside the conversation authorization scope' }], details: { code: 'out-of-scope-host' }, isError: true };
-}
 export function createRemoteTools(deps: RemoteToolDependencies, gate: SafetyGate) {
     const files = deps.controlledFiles && deps.taskId ? new FileEditService(deps, gate) : undefined;
     const readParameters = Type.Object({ hostId: Type.String(), path: Type.String(), cwd: Type.Optional(Type.String()),
@@ -50,47 +44,9 @@ export function createRemoteTools(deps: RemoteToolDependencies, gate: SafetyGate
         }
       }
     };
-    const listLocalParameters = Type.Object({ path: Type.String({ minLength: 1, maxLength: 4096 }), cursor: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })) }, { additionalProperties: false });
-    const listLocalTool: BusinessTool<Static<typeof listLocalParameters>> = {
-      access: 'query', deferred: true, available: () => deps.localFiles.hasScopes === true,
-      name: 'list_selected_directory', label: 'List a selected local directory',
-      description: 'Page a user-selected absolute local directory in stable name order. At most 200 entries and 50 KiB per response; a bounded metadata scan supports up to 10000 entries. Pass nextCursor unchanged as cursor for the same path. Changed directories or expired cursors require listing again. Every page rechecks authorization. File sizes are actual bytes; null means unknown or a non-regular file rather than zero. Symlinks are listed without traversal.',
-      parameters: listLocalParameters, replay: 'never',
-      execute: async (_id, params, signal) => {
-        try {
-          const { entries, ...metadata } = await deps.localFiles.list(params.path, params.cursor, signal);
-          const details = { ...metadata, entriesReturned: entries.length };
-          return { content: [{ type: 'text', text: `[Selected directory page ${JSON.stringify(details)}]\n${JSON.stringify(entries)}` }], details, structuredContent: { ...details, entries } };
-        } catch (error) { return { content: [{ type: 'text', text: String(error) }], details: undefined, isError: true }; }
-      }
-    };
-    const readLocalTool = { ...createSelectedReadTool((path, signal) => deps.localFiles.read(path, signal)),
-      available: () => deps.localFiles.hasScopes === true };
-    const uploadParameters = Type.Object({ hostId: Type.String(), localPath: Type.String(), remotePath: Type.String(), cwd: Type.Optional(Type.String()), sessionId: Type.Optional(Type.String()),
-      adjudications: Type.Optional(Type.Array(AdjudicationSchema, { maxItems: 8 })) }, { additionalProperties: false });
-    const uploadTool: BusinessTool<Static<typeof uploadParameters>> = {
-      name: 'upload_selected_file', label: 'Upload an audited selected file',
-      description: 'Upload a regular file of at most 1 MiB from a user-selected local source to a new file on an authorized SSH host. Existing targets are refused because ACL/xattr preservation is unverified, and the refusal holds across delete/recreate; prepare_remote_edit is the path for editing existing files. Changes require safety review.',
-      parameters: uploadParameters, replay: 'never',
-      execute: async (_id, params, signal) => {
-        const host = deps.hosts.find((candidate) => candidate.id === params.hostId);
-        if (!host) return outOfScope();
-        const terminalId = await deps.ensureTerminal(host.id, params.sessionId);
-        try {
-          const { data, scope } = await deps.localFiles.read(params.localPath, signal);
-          return deps.runOperation(gate, { id: randomUUID(), kind: 'upload', localPath: params.localPath,
-            localRoot: scope.path, remotePath: params.remotePath, size: data.length,
-            delegationId: randomUUID(), toolCallId: _id,
-            contentSha256: createHash('sha256').update(data).digest('hex'),
-            ...(params.adjudications ? { adjudications: params.adjudications } : {}),
-            scope: deps.scope(host, terminalId, params.cwd) }, signal, host.label);
-        } catch (error) { return { content: [{ type: 'text' as const, text: String(error) }], details: undefined, isError: true }; }
-      }
-    };
   const tools = [createServiceTool(deps, gate),
     readTool, createRemoteFilePrepareTool(deps, files), ...controlledFileTools(files),
-    ...(deps.withPublishPackage ? [createPublishPackageTool(deps, gate)] : []),
-    listLocalTool, readLocalTool, uploadTool];
+    ...(deps.withPublishPackage ? [createPublishPackageTool(deps, gate)] : [])];
   // Pre-dispatch refusals create no operation record, so surface a fixed reason code
   // for diagnosis. The code is allowlisted; arguments and content never reach the log.
   return deps.refused ? (tools as BusinessTool<any>[]).map((item) => ({ ...item,

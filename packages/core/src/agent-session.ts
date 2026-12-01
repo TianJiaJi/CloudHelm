@@ -1,6 +1,7 @@
 import type { ClarificationPort } from './clarification.js';
 import type { ModelRequestAttempt } from './request-budget.js';
 import type { ContextBudget } from './context-budget.js';
+import type { SubagentMcpServer } from './subagent-resources.js';
 
 export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface ThinkingView { levels: ThinkingLevel[]; selected: ThinkingLevel; effective: ThinkingLevel; pending: boolean }
@@ -52,7 +53,7 @@ export interface SessionUsage {
 }
 /** Final wire payload capture for the opt-in local debug replay; secrets are redacted at write time. */
 export interface ModelPayloadCapture {
-  purpose: 'conversation' | 'compaction';
+  purpose: 'conversation' | 'compaction' | 'subagent';
   transport?: string;
   payload: string;
   truncated: boolean;
@@ -80,6 +81,9 @@ export interface SessionOptions {
   /** Validates bounded query-cache references only; never grants tool execution. */
   queryReferenceAllowed?(id: string): boolean;
   thinkingLevel?: ThinkingLevel; profile: SessionProfile; systemPrompt: string; tools: BusinessTool[];
+  /** W4: MCP servers attached directly to this session; connection failures
+   * stay inside the extension and are non-fatal. Only new sessions pick these up. */
+  mcpServers?: readonly SubagentMcpServer[];
   /** Exact immutable prefix already present in every systemPrompt projection.
    * The adapter inserts its fixed guidance here, before the dynamic remainder.
    * A mismatch fails closed; this boundary is backend-owned, never parsed from chat. */
@@ -91,7 +95,7 @@ export interface SessionOptions {
   /** Backend policy/control revision; a change invalidates pending HTTP retries. */
   requestGeneration?(): string;
   /** HTTP fetch or conservative opaque-route reservation; rejection sends nothing. */
-  beforeRequest(purpose: 'conversation' | 'compaction', profile: SessionProfile,
+  beforeRequest(purpose: 'conversation' | 'compaction' | 'subagent', profile: SessionProfile,
     attempt: ModelRequestAttempt, signal?: AbortSignal): void | Promise<void>;
   event(event: SessionEvent): void;
 }

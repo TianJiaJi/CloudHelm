@@ -45,6 +45,9 @@ export const HostCredentialsPatchSchema = Type.Object({ password: secret, passph
   x11Cookie: Type.Optional(Type.Union([Type.String({ pattern: '^[a-fA-F0-9]{32}$' }), Type.Null()])) }, { additionalProperties: false });
 export type HostCredentialsPatch = Static<typeof HostCredentialsPatchSchema>;
 export interface HostCredentials { password?: string; passphrase?: string; proxyPassword?: string; x11Cookie?: string }
+/** The only credential fact that ever crosses to the renderer: whether a
+ * secret exists for the host, never its value or length. */
+export interface HostCredentialPresence { password: boolean; passphrase: boolean; proxyPassword: boolean; x11Cookie: boolean }
 
 /** Called at the trusted IPC boundary, in addition to structural validation. */
 export function validateHostConnectionSettings(host: { auth: string; privateKeyPath?: string; connection?: SshConnectionSettings }): void {

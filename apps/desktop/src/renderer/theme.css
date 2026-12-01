@@ -1,5 +1,5 @@
 /* CloudHelm theme tokens. Color literals live here and nowhere else:
-   black/white/gray minimal. The dark palette is the :root default so the UI
+   The dark palette is the :root default so the UI
    still renders if data-theme has not been applied yet; the light palette
    overrides via html[data-theme='light']. */
 
@@ -11,10 +11,17 @@
   --radius-xl: 16px;
   color-scheme: dark;
   --bg: #16171a;
-  --surface: #1d1e22;
-  --raised: #26282d;
-  --border: #2a2c31;
-  --border-strong: #3a3d44;
+  --surface: #1d2026;
+  --raised: #292e37;
+  --border: #2e333d;
+  --border-strong: #414854;
+  --titlebar: #252931;
+  --titlebar-well: #1d2128;
+  --workbench: #191c22;
+  --agent-canvas: #1c1e25;
+  --agent-rail: #22252d;
+  --ssh-ink: #80d7ba;
+  --agent-ink: #b6bfff;
   --text: #eceded;
   --muted: #9ca1a8;
   --faint: #646a73;
@@ -27,7 +34,7 @@
   --danger: #d96b5f;
   --dangerText: #f0c1bb;
   --info: #6b9fd6;
-  --terminalBg: #131417;
+  --terminalBg: #12151b;
   --terminalCursor: #eceded;
   --terminalSelection: #3a3d44;
   --scrollbar-thumb: rgba(236, 237, 239, .19);
@@ -59,8 +66,15 @@ html[data-theme='light'] {
   --bg: #f6f6f7;
   --surface: #fbfbfc;
   --raised: #ffffff;
-  --border: #e3e4e8;
-  --border-strong: #c9ccd2;
+  --border: #e0e3ea;
+  --border-strong: #c9ccd6;
+  --titlebar: #eceef4;
+  --titlebar-well: #e2e6ef;
+  --workbench: #f1f3f8;
+  --agent-canvas: #fbfbfe;
+  --agent-rail: #eff0f6;
+  --ssh-ink: #286d57;
+  --agent-ink: #494f9b;
   --text: #1f2125;
   --muted: #5f6570;
   --faint: #9096a0;

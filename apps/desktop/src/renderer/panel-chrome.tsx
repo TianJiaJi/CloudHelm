@@ -9,7 +9,7 @@ import panelStyles from './agent-panel.module.css';
 export function PanelChrome({ snapshot, host, conversation, children }: {
   snapshot: AppSnapshot; host?: HostView; conversation?: TaskView; children: ReactNode;
 }): React.JSX.Element {
-  return <section className={panelStyles.panel} aria-label="AI 助手面板">
+  return <section className={`${panelStyles.panel} ${panelStyles.rail}`} aria-label="AI 助手面板">
     <AgentPanelHeader snapshot={snapshot} conversation={conversation} hostId={host?.id} />
     <div className={panelStyles.assistantContext}><span><StatusDot active={host?.status === 'connected'} />{host ? `${host.label} · ${host.username}` : '自由对话'}</span>
       <small>{window.cloudhelm.unreviewedSafety ? <><Icon name="shield" size={12} />免审模式 · 审核已停用</>

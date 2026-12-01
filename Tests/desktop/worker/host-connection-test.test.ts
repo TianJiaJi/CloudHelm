@@ -9,20 +9,19 @@ const host: RuntimeHost = { id: 'test', label: 'Fixture', address: '127.0.0.1', 
   secret: 'synthetic-password', status: 'disconnected', protectedPaths: [], defaultMode: 'ai-review', policyRevision: 1 };
 
 describe('isolated SSH test cleanup and reporting', () => {
-  it.each([undefined, new Error('Authentication failed password=do-not-return'), new HostKeyError('SHA256:fixture')])(
-    'always closes its private transport and returns only structured diagnostics', async (failure) => {
-      const ssh = { connect: vi.fn(async () => { if (failure) throw failure; }), close: vi.fn() };
-      const result = await testHostConnection(host, undefined, () => ssh);
-      expect(ssh.close).toHaveBeenCalledOnce();
-      expect(result.status).toBe(failure instanceof HostKeyError ? 'trust-required' : failure ? 'failed' : 'success');
-      expect(JSON.stringify(result)).not.toContain('do-not-return');
-    });
+  it('does not authenticate the target or connect via an untrusted jump server', async () => {
+    const ssh = { connect: vi.fn(), probe: vi.fn(async () => 'unknown' as const), close: vi.fn() };
+    expect(await testHostConnection(host, { ...host, id: 'jump' }, () => ssh)).toEqual({ status: 'jump-not-trusted', changed: false });
+    expect(ssh.close).toHaveBeenCalledOnce();
+    expect(ssh.connect).not.toHaveBeenCalled();
+    expect(ssh.probe).not.toHaveBeenCalled();
+  });
 
-  it('identifies a jump failure without attempting the target', async () => {
-    const ssh = { connect: vi.fn(async () => { throw new HostKeyError('SHA256:jump'); }), close: vi.fn() };
-    const result = await testHostConnection(host, { ...host, id: 'jump' }, () => ssh);
-    expect(result).toMatchObject({ status: 'trust-required', stage: 'jump' });
-    expect(ssh.connect).toHaveBeenCalledOnce(); expect(ssh.close).toHaveBeenCalledOnce();
+  it('does not forward through a jump whose key changed', async () => {
+    const ssh = { connect: vi.fn(async () => { throw new HostKeyError('SHA256:new', 'SHA256:old'); }), probe: vi.fn(), close: vi.fn() };
+    expect(await testHostConnection(host, { ...host, id: 'jump', fingerprint: 'SHA256:old' }, () => ssh)).toEqual({ status: 'jump-not-trusted', changed: true });
+    expect(ssh.probe).not.toHaveBeenCalled();
+    expect(ssh.close).toHaveBeenCalledOnce();
   });
 });
 
@@ -30,12 +29,14 @@ describe('connection test against a real local SSH handshake', () => {
   let server: Server;
   let fixture: RuntimeHost;
   let sessions = 0;
+  let authentications = 0;
   beforeAll(async () => {
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
       publicKeyEncoding: { type: 'pkcs1', format: 'pem' } });
     server = new Server({ hostKeys: [privateKey] }, (client) => {
       client.on('error', () => {});
       client.on('authentication', (context) => {
+        authentications += 1;
         if (context.method === 'password' && context.username === host.username && context.password === host.secret) context.accept();
         else context.reject(['password']);
       });
@@ -48,23 +49,14 @@ describe('connection test against a real local SSH handshake', () => {
   });
   afterAll(async () => { await new Promise<void>((resolve) => server.close(() => resolve())); });
 
-  it('requires fingerprint verification, authenticates, and never opens a shell', async () => {
-    const first = await testHostConnection(fixture);
-    expect(first.status).toBe('trust-required');
-    if (first.status !== 'trust-required') throw new Error('Expected fingerprint');
-    fixture.fingerprint = first.fingerprint;
-    const result = await testHostConnection(fixture);
-    expect(result.status).toBe('success'); expect(sessions).toBe(0);
-  });
-
-  it('reports bad passwords and leaves another connection untouched', async () => {
+  it('probes an unknown and changed key without authenticating or opening a shell', async () => {
+    expect(await testHostConnection(fixture)).toMatchObject({ status: 'success', hostKey: 'unknown' });
+    expect(await testHostConnection({ ...fixture, fingerprint: 'SHA256:stale' })).toMatchObject({ status: 'success', hostKey: 'changed' });
+    expect(authentications).toBe(0); expect(sessions).toBe(0);
     const existing = new SshTransport();
     try {
-      await existing.connect(fixture, { password: fixture.secret });
-      const generation = existing.connectionGeneration(fixture.id);
-      expect(await testHostConnection({ ...fixture, secret: 'wrong-password' })).toEqual({ status: 'failed', code: 'auth', stage: 'host' });
-      expect(existing.isConnected(fixture.id)).toBe(true);
-      expect(existing.connectionGeneration(fixture.id)).toBe(generation);
+      await expect(existing.connect(fixture, { password: fixture.secret })).rejects.toBeInstanceOf(HostKeyError);
+      expect(authentications).toBe(0);
     } finally { existing.close(); }
   });
 });

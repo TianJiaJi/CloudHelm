@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import type { AppEvent, AppSnapshot, DesktopAPI, TerminalViewState, ReferenceBody } from '@cloudhelm/contracts';
+import type { AppEvent, AppSnapshot, DebugDiagnosticEntry, DesktopAPI, TerminalViewState, ReferenceBody } from '@cloudhelm/contracts';
 import { App } from '../../../apps/desktop/src/renderer/app.js';
 import { useTheme } from '../../../apps/desktop/src/renderer/theme-store.js';
 import '../../../apps/desktop/src/renderer/theme.css';
@@ -29,10 +29,79 @@ let appearance = { mode: 'system' as 'system' | 'light' | 'dark' };
 // restores the persisted layout, mirroring what preload does in the real app.
 let layout = { mode: sessionStorage.getItem('fixture-layout') === 'agent' ? 'agent' as const : 'ssh' as const };
 
+let diagnosticsRecording = false;
+let securityTracing = false;
+let diagnosticEvents: DebugDiagnosticEntry[] = [];
+let detailedReplay = false;
+let skillEnabled = true;
+let publishedFixtureSkill = false;
+let draftDecided = false;
+const skillDraft = { id: 'checklist', description: '发布前检查', body: '先核对变更证据。', taskId: 'demo-task', digest: 'c'.repeat(64), expiresAt: Date.now() + 86400000,
+  files: [{ path: 'scripts/check.py', content: 'print("fixture")' }] };
+let mcpConnectors: Awaited<ReturnType<DesktopAPI['listMcpConnectors']>> = [];
+let agentMcp = false;
 const referenceBodies = new Map<string, ReferenceBody>();
 const api: DesktopAPI = {
   unreviewedSafety: false,
-  debugReplay: async () => ({ enabled: false, file: 'fixture/conversation.log' }),
+  downloadManualFile: async (input) => { calls.push({ kind: 'download-manual-file', input }); return true; },
+  openManualFile: async ({ path }) => path.endsWith('sample.bin') ? { status: 'unavailable', reason: 'binary', path }
+    : { status: 'opened', file: { id: 'fixture-editor', path, text: 'hello\n', writable: true } },
+  saveManualFile: async (input) => { calls.push({ kind: 'save-manual-file', input }); },
+  closeManualFile: async () => {},
+  changeManualFile: async (input) => { calls.push({ kind: 'change-manual-file', input }); return true; },
+  previewSkillFile: async () => ({ id: 'imported-guide', description: '导入测试', body: '# Guide' }),
+  pickSkillImport: async () => ({ id: 'imported-guide', description: '导入测试', body: '# Guide' }),
+  readSkillCandidates: async () => [],
+  cancelSkillImport: async () => {},
+  readSkill: async (input) => ({ ...input, description: '技能说明', enabled: true, body: '技能正文' }),
+  writeSkill: async (input) => { calls.push({ kind: 'write-skill', input }); },
+  stopSubagent: async (taskId, id) => { calls.push({ kind: 'stop-subagent', taskId, id }); },
+  answerSubagent: async (taskId, agentId, answer) => { calls.push({ kind: 'answer-subagent', taskId, agentId, answer }); },
+  listSkills: async () => [{ id: 'change-safety', version: 1, digest: 'f'.repeat(64), description: '远程变更操作的安全纪律', enabled: skillEnabled },
+    ...(publishedFixtureSkill ? [{ id: skillDraft.id, version: 1, digest: skillDraft.digest, description: skillDraft.description, enabled: true, source: 'agent' as const }] : [])],
+  listSkillDrafts: async () => draftDecided ? [] : [skillDraft],
+  decideSkillDraft: async (input) => {
+    if (input.id !== skillDraft.id || input.digest !== skillDraft.digest || input.taskId !== skillDraft.taskId || draftDecided) throw new Error('draft unavailable');
+    draftDecided = true; publishedFixtureSkill = input.approve;
+    emit({ type: 'skill-library-changed' });
+  },
+  setSkillEnabled: async (_selection, enabled) => { skillEnabled = enabled; },
+  previewMcpConfig: async (text) => [{ label: '资料库', kind: 'http', url: new URL(text).href }],
+  agentMcpSettings: async () => agentMcp,
+  saveAgentMcpSettings: async (enabled) => { calls.push({ kind: 'agent-mcp', enabled }); agentMcp = enabled; },
+  listMcpConnectors: async () => structuredClone(mcpConnectors),
+  updateMcpSettings: async (action) => {
+    calls.push({ kind: 'mcp-settings', action });
+    if (action.kind === 'add') mcpConnectors.push({ id: crypto.randomUUID(), ...action.draft, enabled: false, tools: [] });
+    else if (action.kind === 'remove') mcpConnectors = mcpConnectors.filter(({ id }) => id !== action.id);
+    else if (action.kind === 'discover') {
+      const connector = mcpConnectors.find(({ id }) => id === action.id)!;
+      connector.testedAt = Date.now();
+      connector.tools = [{ name: 'search', description: '查找资料', readOnlyHint: true, destructiveHint: false,
+        idempotentHint: false, openWorldHint: true, digest: 'f'.repeat(64), allowed: false }];
+    } else if (action.kind === 'allow') {
+      mcpConnectors.find(({ id }) => id === action.id)!.tools.find(({ name }) => name === action.name)!.allowed = action.enabled;
+    } else if (action.kind === 'enabled') mcpConnectors.find(({ id }) => id === action.id)!.enabled = action.enabled;
+    for (const connector of mcpConnectors) connector.availableForConversation = connector.enabled && connector.tools.some(({ allowed }) => allowed);
+    return structuredClone(mcpConnectors);
+  },
+  debugDiagnostics: async (action) => {
+    if (action === 'start' || action === 'stop') diagnosticsRecording = action === 'start';
+    if (action === 'capture') {
+      diagnosticsRecording = true;
+      diagnosticEvents = [{ time: new Date().toISOString(), level: 'info', event: 'capture.start' }];
+    }
+    if (action === 'mark' && diagnosticsRecording) diagnosticEvents.push({ time: new Date().toISOString(), level: 'info', event: 'capture.reproduction' });
+    if (action === 'clear') diagnosticEvents = [];
+    if (action === 'security-on' || action === 'security-off') securityTracing = action === 'security-on';
+    calls.push({ kind: 'debug-diagnostics', action });
+    return { recording: diagnosticsRecording, traceSecurity: securityTracing, safety: 'enforced', capacity: 200, events: structuredClone(diagnosticEvents) };
+  },
+  debugReplay: async (action) => {
+    if (action === 'enable') detailedReplay = true;
+    if (action === 'disable' || action === 'clear') detailedReplay = false;
+    return { enabled: detailedReplay, file: 'fixture/conversation.log' };
+  },
   openReferenceDraft: async () => crypto.randomUUID(),
   claimDraftReferences: async (_draftId, ids) => { if (ids.some((id) => !referenceBodies.has(id))) throw new Error('引用已失效'); },
   releaseReferenceDraft: async () => {},
@@ -140,7 +209,11 @@ const api: DesktopAPI = {
     for (const terminal of view.terminals) if (terminal.taskId === id) { terminal.state = 'human'; terminalEvent(terminal); }
     sync();
   },
-  listRemote: async () => [{ name: 'service', isDirectory: true, size: 0 }, { name: 'README.md', isDirectory: false, size: 512 }],
+  uploadRemote: async ({ hostId, directory }) => {
+    calls.push({ kind: 'sftp-upload', hostId, directory });
+    return { status: 'finished', directory, files: [{ name: 'fixture.txt', status: 'uploaded' }], stopped: false };
+  },
+  listRemote: async (id, path) => { calls.push({ kind: 'list-remote', id, path }); return [{ name: 'service', isDirectory: true, size: 0 }, { name: 'README.md', isDirectory: false, size: 512 }, { name: 'sample.bin', isDirectory: false, size: 32 }]; },
   decideApproval: async (id, approved) => { calls.push({ kind: 'approval', id, approved }); view.approvals = view.approvals.filter((item) => item.id !== id); sync(); },
   renewApproval: async (id) => {
     const approval = view.approvals.find((item) => item.id === id);
@@ -157,9 +230,11 @@ const api: DesktopAPI = {
   testModelConnection: async () => ({ latencyMs: 12 }),
   outboundLimit: async () => outboundLedger,
   saveOutboundLimit: async (cap) => { outboundLedger = { ...outboundLedger, cap }; return structuredClone(outboundLedger); },
-  testHostConnection: async (input) => { calls.push({ kind: 'test-host', input }); return { status: 'success', latencyMs: 42 }; },
+  testHostConnection: async (input) => { calls.push({ kind: 'test-host', input }); return { status: 'success', latencyMs: 42, hostKey: 'unknown' }; },
+  hostCredentialPresence: async () => ({ password: false, passphrase: false, proxyPassword: false, x11Cookie: false }),
   saveModelProfile: async (profile) => { calls.push({ kind: 'profile', profile }); },
   saveReviewSettings: async (settings) => { calls.push({ kind: 'review-settings', settings }); },
+  saveSubagentModel: async (selection) => { calls.push({ kind: 'subagent-model', selection }); },
   appVersion: async () => '0.1.0-smoke',
   shortcuts: async () => structuredClone(shortcutSettings),
   saveShortcuts: async (settings) => { calls.push({ kind: 'shortcuts', settings }); shortcutSettings.bindings = structuredClone(settings.bindings); shortcutSettings.enabled = settings.enabled; },

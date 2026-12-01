@@ -27,17 +27,30 @@
 .readingColumn { width: min(var(--thread-width), 100%); margin-inline: auto; }
 .panel .jumpToLatest { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 2; padding: 6px 11px; border: 1px solid var(--border-strong); border-radius: 99px; background: var(--raised); color: var(--text); font-size: 11px; box-shadow: var(--shadow-2); white-space: nowrap; }
 .jumpToLatest > svg { transform: rotate(180deg); }
-.agentWelcome { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: min(520px, 52vh); padding: 28px 0; text-align: center; }
-.welcomeIcon { display: grid; place-items: center; width: 50px; height: 50px; border: 1px solid var(--border-strong); border-radius: 16px; background: var(--raised); color: var(--text); box-shadow: var(--shadow-1); }
-.agentWelcome > small { font-size: 10px; margin-top: 20px; color: var(--muted); letter-spacing: .13em; }
-.agentWelcome h2 { font-size: clamp(21px, 4cqi, 30px); line-height: 1.28; font-weight: 650; margin: 8px 0 10px; letter-spacing: -.025em; }
-.agentWelcome > p { max-width: 38ch; margin: 0; color: var(--muted); line-height: 1.65; font-size: 13px; }
-.suggestions { display: grid; gap: 7px; margin-top: 22px; width: min(100%, 360px); }
-.suggestions > span { color: var(--muted); font-size: 11px; margin-bottom: 2px; }
-.panel .suggestion { justify-content: flex-start; padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); text-align: left; font-size: 12px; line-height: 20px; gap: 9px; }
-.suggestion > svg { flex: none; color: var(--muted); }
-.suggestion > svg:last-child { margin-left: auto; }
+.agentWelcome { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: min(360px, 49vh); padding: 19px 0; text-align: center; }
+.welcomeIcon { position: relative; isolation: isolate; display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid color-mix(in srgb, var(--workspace-ink) 35%, var(--border)); border-radius: 15px; background: color-mix(in srgb, var(--workspace-ink) 12%, var(--panel)); color: var(--workspace-ink); box-shadow: var(--shadow-1); }
+.welcomeIcon::before { content: ''; z-index: -1; position: absolute; width: 150px; height: 100px; pointer-events: none; background: radial-gradient(ellipse, color-mix(in srgb, var(--workspace-ink) 16%, transparent), transparent 71%); }
+.agentWelcome > small { font-size: 10px; margin-top: 20px; color: var(--workspace-ink); letter-spacing: .15em; }
+.agentWelcome h2 { font-size: clamp(21px, 5cqi, 38px); line-height: 1.2; font-weight: 650; margin: 8px 0 11px; letter-spacing: -.035em; }
+.agentWelcome > p { max-width: 42ch; margin: 0; color: var(--muted); line-height: 1.7; font-size: 13px; }
+.suggestions { display: grid; gap: 7px; margin-top: 20px; width: min(100%, 540px); }
+.suggestions > span { grid-column: 1 / -1; text-align: left; color: var(--muted); font-size: 10px; margin-bottom: 2px; }
+.panel .suggestion { justify-content: flex-start; padding: 9px 10px; border: 1px solid var(--border); border-radius: 9px; background: color-mix(in srgb, var(--raised) 52%, transparent); text-align: left; font-size: 12px; line-height: 19px; gap: 9px; }
+.suggestion > svg { flex: none; color: var(--workspace-ink); }
+.suggestion > svg:last-child { margin-left: auto; color: var(--muted); }
 .panel .suggestion:hover { border-color: var(--border-strong); background: var(--accentSoft); }
+.rail .agentWelcome { align-items: flex-start; justify-content: flex-start; min-height: 0; padding: 14px 0; text-align: left; }
+.rail .welcomeIcon { width: 34px; height: 34px; border-radius: 10px; }
+.rail .welcomeIcon::before, .rail .agentWelcome > small { display: none; }
+.rail .agentWelcome h2 { font-size: 18px; margin-top: 15px; }
+.rail .agentWelcome > p { font-size: 12px; }
+@container assistant (min-width: 610px) {
+  .scrollStage:has(.agentWelcome) { flex: 0 1 auto; }
+  .agentWelcome { min-height: 0; padding: 26px 0 13px; }
+  .welcomeIcon { width: 58px; height: 58px; border-radius: 19px; }
+  .welcomeIcon::after { content: ''; position: absolute; z-index: -1; width: 84px; height: 84px; border: 1px solid color-mix(in srgb, var(--workspace-ink) 12%, transparent); border-radius: 29px; transform: rotate(24deg); }
+  .suggestions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 .turn { min-width: 0; padding-block-end: 18px; }
 .turn + .turn { border-top: 1px solid var(--border); padding-block-start: 21px; }
@@ -54,6 +67,7 @@
 .liveStatus { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--muted); font-size: 12px; }
 .activityPulse { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--info); flex: none; animation: pulse 1.7s ease-in-out infinite; }
 .turnProcess { margin: 2px 0 10px; color: var(--muted); font-size: 12px; }
+.turnProcess[data-subagent-state='ended'] { opacity: .68; }
 .turnProcess > summary { display: flex; width: fit-content; max-width: 100%; align-items: center; flex-wrap: wrap; gap: 6px; min-height: 28px; padding: 2px 7px 2px 3px; border-radius: 7px; cursor: pointer; list-style: none; overflow-wrap: anywhere; }
 .turnProcess > summary::-webkit-details-marker { display: none; }
 .turnProcess > summary > svg { flex: none; transition: transform .14s ease; }

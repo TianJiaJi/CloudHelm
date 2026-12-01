@@ -4,7 +4,7 @@ import { RequestBudgetStateSchema } from './request-budget.js';
 const Id = Type.String({ minLength: 1, maxLength: 200, pattern: '^[\\w-][\\w.:-]{0,199}(?![\\s\\S])' });
 export const ModelRequestAttemptSchema = Type.Object({
   logicalRequestId: Id, attempt: Type.Integer({ minimum: 1, maximum: 3 }),
-  purpose: Type.Union([Type.Literal('conversation'), Type.Literal('compaction'), Type.Literal('summary'), Type.Literal('review')]),
+  purpose: Type.Union([Type.Literal('conversation'), Type.Literal('compaction'), Type.Literal('subagent'), Type.Literal('summary'), Type.Literal('review')]),
   transport: Type.Union([Type.Literal('http'), Type.Literal('opaque')])
 }, { additionalProperties: false });
 export const BudgetCommandSchema = Type.Union([

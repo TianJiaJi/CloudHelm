@@ -5,7 +5,6 @@ import { serviceQuery, serviceLogQuery, isReadOnlyQuery, type ApprovalRequester,
 import type { RuntimeHost } from '@cloudhelm/contracts/runtime';
 import { createServiceTool } from '../../../apps/desktop/src/worker/service-tool.js';
 import { OperationInputBridge } from '../../../apps/desktop/src/worker/operation-input-bridge.js';
-import { LocalFileAccess } from '../../../apps/desktop/src/worker/local-file-access.js';
 
 const loaded = 'LoadState=loaded\nCanStart=yes\nNeedDaemonReload=no\nJob=\nActiveState=active\nResult=success\nInvocationID=fixture-invocation\nExecMainStatus=0';
 function setup(reply: (command: string) => Partial<OperationResult> = () => ({ status: 'succeeded', stdoutTail: loaded }), approve = false,
@@ -33,7 +32,7 @@ function setup(reply: (command: string) => Partial<OperationResult> = () => ({ s
   const gate = new SafetyGate({ analyzer: new BashAnalyzer(), evaluator: { evaluate }, approvals: { requestApproval },
     executor: serial, audit, independentReview: () => true,
     lease: { currentGeneration: () => 1, isAgentOwner: () => true }, settings: () => ({ mode: host.defaultMode, revision: host.policyRevision }) });
-  const tool = createServiceTool({ hosts: [host], localFiles: new LocalFileAccess([]), ensureTerminal,
+  const tool = createServiceTool({ hosts: [host], ensureTerminal,
     scope: (_host, terminalId) => ({ taskId: 'task', hostId: 'host', cwd: '/', runAs: terminalId === 'root-terminal' ? 'root' : 'user',
       loginAs: terminalId === 'root-terminal' ? 'root' : 'user', sessionId: terminalId === 'root-terminal' ? 'confirmed-root' : undefined,
       terminalId, terminalGeneration: 1, policyRevision: 1, allowedWorkingRoots: [], protectedPaths: [], goal: 'restart' }),
@@ -241,7 +240,7 @@ it('reuses one sudo password across the three reviewed root-path steps without r
     audit: { proposed: vi.fn(async () => {}), decided: vi.fn(), completed: vi.fn() }, lease: terminals,
     settings: () => ({ mode: 'permissive' as const, revision: 1 }) });
   const host: RuntimeHost = { id: 'host', label: 'test', address: 'localhost', port: 22, username: 'user', auth: 'agent', status: 'connected', defaultMode: 'permissive', protectedPaths: [], policyRevision: 1 };
-  const tool = createServiceTool({ hosts: [host], localFiles: new LocalFileAccess([]), ensureTerminal: async () => terminalId,
+  const tool = createServiceTool({ hosts: [host], ensureTerminal: async () => terminalId,
     scope: (_host, id) => ({ taskId: 'task', hostId: 'host', cwd: '/', runAs: 'user', loginAs: 'user',
       terminalId: id, terminalGeneration: terminals.currentGeneration(id), policyRevision: 1,
       allowedWorkingRoots: [], protectedPaths: [], goal: 'restart' }),

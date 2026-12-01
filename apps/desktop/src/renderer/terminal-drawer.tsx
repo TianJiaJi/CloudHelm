@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { HostView } from '@cloudhelm/contracts';
 import { useUi, type TerminalTab, type WorkspaceTab } from './store.js';
-import { TerminalView } from './terminal-view.js';
+import { WorkspaceSlot } from './workspace-dock.js';
+import { drawerTab } from './workspace-selection.js';
 import { TerminalControl } from './terminal-control.js';
 import { terminalPresentation } from './execution-workspace-view.js';
 import { Icon } from './ui-helpers.js';
@@ -12,17 +13,15 @@ import styles from './terminal-drawer.module.css';
  * Bottom terminal drawer of the agent layout. Its tabs are the terminal-kind
  * workspace tabs, so drawer and tab model stay one source of truth.
  */
-export function TerminalDrawer({ quoteTerminal, disconnect, closeTab, connectHost, reportTerminalError }: {
-  quoteTerminal(): void; disconnect(host: HostView): void; closeTab(tab: WorkspaceTab): void;
+export function TerminalDrawer({ hidden, quoteTerminal, disconnect, closeTab, connectHost, reportTerminalError }: {
+  hidden: boolean; quoteTerminal(): void; disconnect(host: HostView): void; closeTab(tab: WorkspaceTab): void;
   connectHost(hostId: string, alwaysNew?: boolean): Promise<void>; reportTerminalError(message: string): void;
-}): React.JSX.Element | null {
-  const { snapshot, terminals, tabs, activeTabId, drawerOpen, drawerHeight } = useUi();
+}): React.JSX.Element {
+  const { snapshot, terminals, tabs, activeTabId, drawerHeight } = useUi();
   const [fullscreen, setFullscreen] = useState(false);
-  if (!drawerOpen) return null;
   const terminalTabs = tabs.filter((tab) => tab.kind === 'terminal');
-  const activeDrawerTab = activeTabId && terminalTabs.some((tab) => tab.id === activeTabId)
-    ? terminalTabs.find((tab) => tab.id === activeTabId) : terminalTabs.at(-1);
-  const activeTerminal = activeDrawerTab?.kind === 'terminal' ? terminals[activeDrawerTab.terminalId] : undefined;
+  const activeDrawerTab = drawerTab(tabs, activeTabId);
+  const activeTerminal = activeDrawerTab ? terminals[activeDrawerTab.terminalId] : undefined;
   const activeHost = activeTerminal ? snapshot?.hosts.find((host) => host.id === activeTerminal.hostId) : undefined;
   const labelFor = (terminal: TerminalTab): string => snapshot ? terminalPresentation(terminal, snapshot).label : 'SSH 终端';
   const titleFor = (terminal: TerminalTab): string => snapshot ? terminalPresentation(terminal, snapshot).title : 'SSH 终端';
@@ -33,13 +32,13 @@ export function TerminalDrawer({ quoteTerminal, disconnect, closeTab, connectHos
     const startHeight = useUi.getState().drawerHeight;
     const element = event.currentTarget;
     const move = (pointer: PointerEvent): void => {
-      const max = window.innerHeight - 34;
+      const max = window.innerHeight - 54;
       useUi.getState().setDrawerHeight(Math.min(max, startHeight + startY - pointer.clientY));
     };
     const stop = (): void => { element.removeEventListener('pointermove', move); element.removeEventListener('pointerup', stop); element.removeEventListener('pointercancel', stop); };
     element.addEventListener('pointermove', move); element.addEventListener('pointerup', stop); element.addEventListener('pointercancel', stop);
   }
-  return <section className={styles.drawer} style={{ height: fullscreen ? 'calc(100vh - 34px)' : `${drawerHeight}px` }} aria-label="终端抽屉">
+  return <section className={styles.drawer} hidden={hidden} style={{ height: fullscreen ? '100%' : `${drawerHeight}px` }} aria-label="终端抽屉">
     <div className={styles.handle} role="separator" aria-orientation="horizontal" aria-label="调整终端抽屉高度" tabIndex={0}
       onPointerDown={startResize} onDoubleClick={() => setFullscreen((value) => !value)}
       onKeyDown={(event) => {
@@ -70,11 +69,9 @@ export function TerminalDrawer({ quoteTerminal, disconnect, closeTab, connectHos
       </div>
     </div>
     <div className={styles.body}>
-      {activeTerminal ? <>
-        {activeTerminal.taskId && <div className={styles.notice}>{activeTerminal.replacementTerminalId ? 'AI 已切换到新的专用终端。此终端保留供你查看输出或继续人工操作。' : activeTerminal.state === 'human' ? '可以直接输入命令；只有发送消息或点击“继续 AI”才会启动 AI。' : 'AI 执行期间禁止输入。按 Ctrl+C 或点击“停止”，待命令退出后即可输入；停止不会启动新对话。'}</div>}
-        <TerminalView terminalId={activeTerminal.id} report={reportTerminalError} onQuote={quoteTerminal}
-          onNewTerminal={activeHost ? () => void connectHost(activeHost.id, true) : undefined} />
-      </> : <div className={styles.empty}>暂无终端。点击左侧主机连接，或按上方 + 新建。</div>}
+      {activeTerminal?.taskId && <div className={styles.notice}>{activeTerminal.replacementTerminalId ? 'AI 已切换到新的专用终端。此终端保留供你查看输出或继续人工操作。' : activeTerminal.state === 'human' ? '可以直接输入命令；只有发送消息或点击“继续 AI”才会启动 AI。' : 'AI 执行期间禁止输入。按 Ctrl+C 或点击“停止”，待命令退出后即可输入；停止不会启动新对话。'}</div>}
+      <WorkspaceSlot id="agent-terminal" hidden={!activeTerminal} />
+      {!activeTerminal && <div className={styles.empty}>暂无终端。点击左侧主机连接，或按上方 + 新建。</div>}
     </div>
   </section>;
 }

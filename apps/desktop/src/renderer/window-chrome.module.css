@@ -1,0 +1,4 @@
+.bar { height: 40px; flex: 0 0 40px; background: var(--titlebar); box-shadow: inset 0 -1px var(--border); user-select: none; }
+.safeArea { display: flex; align-items: center; gap: 12px; height: 100%; width: env(titlebar-area-width, 100%); margin-left: env(titlebar-area-x, 0px); padding-inline: 9px; -webkit-app-region: drag; }
+.bar[data-mac='true'] .safeArea { margin: 0; width: 100%; padding-left: 82px; }
+.brand { display: flex; align-items: center; gap: 9px; height: 18px; padding-left: 12px; border-left: 1px solid var(--border-strong); color: var(--text); font-size: 12px; font-weight: 650; letter-spacing: .02em; }

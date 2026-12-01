@@ -14,7 +14,7 @@ export interface FixtureRequest {
   stream: boolean;
   tools?: Array<{ function: { name: string; description?: string } }>;
 }
-export type FixtureResponse = ({ text: string; textParts?: string[] } | { calls: Array<{ id: string; name: string; arguments: unknown; rawArguments?: string }> } | { error: string; status: number }) & { reasoning?: string[]; finishReason?: 'stop' | 'length'; afterReasoning?: () => Promise<void>; usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number; prompt_tokens_details?: { cached_tokens: number } } };
+export type FixtureResponse = ({ text: string; textParts?: string[] } | { calls: Array<{ id: string; name: string; arguments: unknown; rawArguments?: string }> } | { error: string; status: number; errorType?: string }) & { reasoning?: string[]; finishReason?: 'stop' | 'length'; afterReasoning?: () => Promise<void>; usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number; prompt_tokens_details?: { cached_tokens: number } } };
 
 export function fixtureMessageText(message: FixtureMessage): string {
   return typeof message.content === 'string' ? message.content
@@ -45,7 +45,7 @@ export async function openAiFixture(reply: (request: FixtureRequest) => Promise<
       ['system', 'developer'].includes(message.role) && fixtureMessageText(message).includes('independent security reviewer')) };
     requests.push(request);
     const result = await reply(request);
-    if ('error' in result) { response.writeHead(result.status, { 'content-type': 'application/json' }); response.end(JSON.stringify({ error: { message: result.error } })); return; }
+    if ('error' in result) { response.writeHead(result.status, { 'content-type': 'application/json' }); response.end(JSON.stringify({ error: { message: result.error, ...(result.errorType ? { type: result.errorType } : {}) } })); return; }
     if (!request.stream) throw new Error('Expected a real streaming Pi request');
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
     const id = `fixture-${requests.length}`;

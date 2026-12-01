@@ -10,7 +10,7 @@ export interface ToolObservation {
   startedAt: number; observedAt: number; updates: number; durationMs?: number;
 }
 export interface RequestObservation {
-  kind: 'request'; logicalRequestId: string; attempt: number; purpose: 'conversation' | 'compaction' | 'summary' | 'review';
+  kind: 'request'; logicalRequestId: string; attempt: number; purpose: 'conversation' | 'compaction' | 'subagent' | 'summary' | 'review';
   provider: string; modelId: string; status: 'running' | 'complete' | 'failed' | 'aborted' | 'unknown';
   startedAt: number; observedAt: number; durationMs?: number;
   tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number; source: 'provider' };

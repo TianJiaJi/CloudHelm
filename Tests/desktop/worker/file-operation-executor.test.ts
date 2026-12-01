@@ -4,7 +4,6 @@ import { RemoteFileMetadataError, RemoteFileMissingError, type SshTransport } fr
 import { TerminalManager } from '@cloudhelm/application';
 import { operationFingerprint, operationOutcome, type ProposedOperation } from '@cloudhelm/core';
 import { FileOperationExecutor } from '../../../apps/desktop/src/worker/file-operation-executor.js';
-import { LocalFileAccess } from '../../../apps/desktop/src/worker/local-file-access.js';
 
 afterEach(() => vi.restoreAllMocks());
 function fixture() {
@@ -21,25 +20,14 @@ function fixture() {
 }
 
 describe('structured operation authorization continuity', () => {
-  it('does not dispatch an upload when policy changes during local file loading', async () => {
-    const f = fixture(); let authorized = true; const data = Buffer.from('file');
-    vi.spyOn(LocalFileAccess.prototype, 'read').mockImplementation(async () => {
-      authorized = false; return { data, scope: { path: '/source', kind: 'directory' } };
-    });
+  it('refuses retired upload operations at the dispatch boundary without remote effects', async () => {
+    const f = fixture();
     const operation: ProposedOperation = { id: 'upload', kind: 'upload', localRoot: '/source', localPath: '/source/file', remotePath: '/srv/app/file',
-      size: data.length, contentSha256: createHash('sha256').update(data).digest('hex'), scope: f.scope };
-    expect((await f.executor.execute(operation, operationFingerprint(operation), undefined, { isAuthorized: () => authorized })).status).toBe('failed');
-    expect(f.writeFile).not.toHaveBeenCalled();
-  });
-
-  it('reports a post-review local change as not dispatched, with no remote effects to verify', async () => {
-    const f = fixture(); const data = Buffer.from('file');
-    vi.spyOn(LocalFileAccess.prototype, 'read').mockResolvedValue({ data: Buffer.from('changed'), scope: { path: '/source', kind: 'directory' } });
-    const operation: ProposedOperation = { id: 'upload', kind: 'upload', localRoot: '/source', localPath: '/source/file', remotePath: '/srv/app/file',
-      size: data.length, contentSha256: createHash('sha256').update(data).digest('hex'), scope: f.scope };
+      size: 4, contentSha256: 'a'.repeat(64), scope: f.scope };
     const result = await f.executor.execute(operation, operationFingerprint(operation));
     expect(result).toMatchObject({ status: 'failed', effects: 'none', failureKind: 'not-dispatched' });
     expect(operationOutcome(result)).toMatchObject({ receipt: 'rejected', handoff: 'not-sent', businessStart: 'not-started', effects: 'none', nextActions: ['revise-operation'] });
+    expect(result.stdoutTail).toContain('push_artifact');
     expect(f.writeFile).not.toHaveBeenCalled();
   });
 

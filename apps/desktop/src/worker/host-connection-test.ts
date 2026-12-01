@@ -14,9 +14,9 @@ function failureCode(error: unknown): HostTestFailure {
   return 'unknown';
 }
 
-/** An isolated transport authenticates only; it never opens a shell or runs a command. */
+/** Authenticate only an already-trusted jump server; the target is always handshake-only. */
 export async function testHostConnection(host: RuntimeHost, jump?: RuntimeHost,
-  createTransport: () => Pick<SshTransport, 'connect' | 'close'> = () => new SshTransport(),
+  createTransport: () => Pick<SshTransport, 'connect' | 'probe' | 'close'> = () => new SshTransport(),
   signal: AbortSignal = AbortSignal.timeout(45_000)): Promise<RuntimeHostTestResult> {
   const ssh = createTransport();
   const started = Date.now();
@@ -26,12 +26,15 @@ export async function testHostConnection(host: RuntimeHost, jump?: RuntimeHost,
   if (host.connection?.proxy?.enabled) { jump = undefined; stage = 'host'; }
   const credentials = runtimeSshCredentials;
   try {
-    if (jump) await ssh.connect(jump, credentials(jump), undefined, challenge, signal, { onDemandAuthentication: true });
+    if (jump) {
+      if (!jump.fingerprint) return { status: 'jump-not-trusted', changed: false };
+      await ssh.connect(jump, credentials(jump), undefined, challenge, signal, { onDemandAuthentication: true });
+    }
     stage = 'host';
-    await ssh.connect(host, credentials(host), jump ? { host: jump, secret: credentials(jump) } : undefined, challenge, signal, { onDemandAuthentication: true });
-    return { status: 'success', latencyMs: Date.now() - started };
+    const hostKey = await ssh.probe(host, credentials(host).proxyPassword, jump?.id, signal);
+    return { status: 'success', latencyMs: Date.now() - started, hostKey };
   } catch (error) {
-    if (error instanceof HostKeyError) return { status: 'trust-required', stage, fingerprint: error.fingerprint, expectedFingerprint: error.expected };
+    if (stage === 'jump' && error instanceof HostKeyError) return { status: 'jump-not-trusted', changed: !!error.expected };
     return { status: 'failed', stage, code: interactive ? 'interactive' : failureCode(error) };
   } finally { ssh.close(); }
 }

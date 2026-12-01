@@ -1,0 +1,29 @@
+.editor { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; background: var(--canvas); color: var(--text); }
+.header, .tools, .status { display: flex; align-items: center; flex: none; gap: 7px; padding: 6px 13px; min-height: 34px; border-bottom: 1px solid var(--border); background: var(--panel); }
+.header > button:first-child { display: inline-flex; align-items: center; gap: 5px; }
+.header code { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.readonly { flex: none; padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px; }
+.tools { flex-wrap: wrap; }
+.spacer { flex: 1; }
+.notice { flex: none; background: var(--workbench); color: var(--text); border-bottom: 1px solid var(--border); margin: 0; padding: 6px 14px; font-size: 12px; overflow-wrap: anywhere; }
+.document { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
+.document :global(.cm-editor) { flex: 1; min-width: 0; height: 100%; font-size: var(--remote-editor-font, 13px); background: var(--canvas); }
+.document :global(.cm-editor.cm-focused) { outline: none; }
+.document :global(.cm-scroller) { font: var(--remote-editor-font, 13px)/1.65 Consolas, Menlo, monospace; }
+.document :global(.cm-content) { padding: 8px 0; caret-color: var(--text); }
+.document :global(.cm-line) { padding: 0 16px 0 8px; }
+.document :global(.cm-gutters) { padding-inline: 6px; background: var(--canvas); color: var(--muted); border-right: 1px solid var(--border); }
+.document :global(.cm-activeLine), .document :global(.cm-activeLineGutter) { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.document :global(.cm-cursor) { border-left-color: var(--text); }
+.document :global(.cm-focused .cm-selectionBackground), .document :global(.cm-selectionBackground) { background: color-mix(in srgb, var(--text) 20%, var(--canvas)); }
+.document :global(.cm-panels) { background: var(--panel); color: var(--text); border-color: var(--border); }
+.document :global(.cm-search) { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 8px 28px 8px 10px; }
+.document :global(.cm-search label) { font-size: 11px; }
+.document :global(.cm-button), .document :global(.cm-textfield) { background: var(--canvas); color: var(--text); border-color: var(--border); border-radius: 4px; }
+.status { min-height: 26px; padding: 2px 12px; border-top: 1px solid var(--border); border-bottom: 0; font-size: 11px; color: var(--muted); }
+.status select { min-height: 20px; padding: 0 3px; font-size: 11px; }
+.tabs { display: flex; overflow: auto; border-bottom: 1px solid var(--border); background: var(--panel); flex: none; }
+.tab { flex: none; display: inline-flex; gap: 3px; align-items: center; border-right: 1px solid var(--border); border-top: 2px solid transparent; padding: 0 3px; }
+.tab[data-active] { background: var(--canvas); border-top-color: var(--accent); }
+.tab > button { display: inline-flex; align-items: center; gap: 6px; padding: 5px; white-space: nowrap; }
+.tab small { color: var(--muted); }

@@ -20,19 +20,20 @@ describe('remote authorization and working directories', () => {
       expect(instructions).toContain('"account":"ubuntu"');
       expect(instructions).toContain('"reviewMode":"permissive"');
       expect(instructions).not.toContain('synthetic-ssh-secret');
-      // 防膨胀回归门（2026-12.4 固定前缀重组）：轮内实测最大 14218（第4次请求，事实索引随操作增长），×1.08 取 15400。
+      // 防膨胀回归门（子代理 v1.5 # Subagents 编排纪律入提示词）：轮内实测最大 16987（第4次请求，事实索引随操作增长），×1.08 取 18400。
       // 它是发现意外膨胀的护栏，不是平台要求；本次已先压缩 §2/§3 冗余措辞（安全短语不动）再按政策上调并记录理由。
-      expect(instructions.length, `serialized system on model request ${requests}`).toBeLessThan(15400);
+      expect(instructions.length, `serialized system on model request ${requests}`).toBeLessThan(18400);
       // Availability changes during the round; assert authority, not a fixed catalog size.
       const names = request.tools?.map((tool) => tool.function.name) ?? [];
       expect(new Set(names).size).toBe(names.length);
       expect(names).toEqual(expect.arrayContaining(['query_operation_history', 'inspect_host_environment', 'shell', 'file']));
       expect(names).not.toContain('read_selected_text_file');
       expect(names).not.toContain('list_selected_directory');
+      expect(names).not.toContain('upload_selected_file');
       const applicability = instructions.split('\n').find((line) => line.startsWith('{"version":1,"tools":'));
       expect(applicability).toBeTruthy();
-      expect(JSON.parse(applicability!)).toMatchObject({ tools: { read_selected_text_file: false,
-        list_selected_directory: false, submit_verification: false }, taskId: 'root-creation' });
+      expect(JSON.parse(applicability!)).toMatchObject({ tools: { delegate_spawn: false,
+        delegate_wait: false, delegate_status: false, submit_verification: false }, taskId: 'root-creation' });
       if (process.env.CLOUDHELM_PROMPT_BUDGET === '1' && requests === 1 && !protectedRoot) {
         const toolChars = JSON.stringify(request.tools ?? []).length;
         console.info('CloudHelm prompt budget:', JSON.stringify({ systemChars: instructions.length, toolSchemaChars: toolChars,

@@ -10,7 +10,9 @@ export class PiLifecycle {
   private closed = false;
   private readonly calls = new Map<string, ToolObservation>();
   private readonly requests = new Map<string, RequestObservation>();
-  constructor(private readonly emit: (value: AgentLifecycleObservation) => void, private readonly toolNames: ReadonlySet<string>) {}
+  constructor(private readonly emit: (value: AgentLifecycleObservation) => void, private readonly toolNames: ReadonlySet<string>,
+    /** W4: dynamic MCP tool names are not enumerable up front; this predicate admits them without unmasking everything. */
+    private readonly additionalToolNames?: (name: string) => boolean) {}
   originFor(nativeId: string): ToolOrigin | undefined {
     const parent = this.calls.get(nativeId);
     return parent?.status === 'running' && parent.runId === this.run?.runId ? { runId: parent.runId, parentCallId: parent.callId } : undefined;
@@ -102,7 +104,7 @@ export class PiLifecycle {
       const reference = (id: string) => `sha256:${createHash('sha256').update(id).digest('hex')}`;
       copy.nativeId = reference(copy.nativeId);
       if (copy.parentToolCallId) copy.parentToolCallId = reference(copy.parentToolCallId);
-      if (!this.toolNames.has(copy.name)) copy.name = '(unregistered)';
+      if (!this.toolNames.has(copy.name) && !this.additionalToolNames?.(copy.name)) copy.name = '(unregistered)';
     }
     if (copy.kind === 'request') {
       const label = (text: string) => redactOutput(text).replace(/[\u0000-\u001f\u007f]/gu, '').slice(0, 200) || '(unknown)';

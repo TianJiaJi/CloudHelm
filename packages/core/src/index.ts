@@ -37,11 +37,14 @@ export * from './observation-limits.js';
 export * from './agent-session.js';
 export * from './agent-lifecycle.js';
 export * from './request-budget.js';
+export * from './subagent-receipt.js';
+export * from './subagent-resources.js';
 export * from './command-preflight.js';
 export * from './serial-call.js';
 export * from './service-observation.js';
 
 export * from './message-content.js';
+export * from './skill-draft.js';
 export * from './context-budget.js';
 export * from './action-event.js';
 export * from './shell-tool.js';

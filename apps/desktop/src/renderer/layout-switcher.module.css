@@ -1,2 +1,10 @@
-.switcher { display: flex; align-items: center; gap: 9px; height: 67px; padding: 0 17px; flex: none; }
-.logo { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--accentBorder); border-radius: 8px; color: var(--accent); flex: none; }
+.switcher { --mode-ink: var(--ssh-ink); display: grid; grid-template-columns: repeat(2, 66px); position: relative; padding: 2px; isolation: isolate; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--titlebar-well); -webkit-app-region: no-drag; }
+.switcher[data-mode='agent'] { --mode-ink: var(--agent-ink); }
+.indicator { position: absolute; z-index: -1; top: 2px; bottom: 2px; left: 2px; width: 66px; border-radius: 5px; border: 1px solid color-mix(in srgb, var(--mode-ink) 25%, transparent); background: color-mix(in srgb, var(--mode-ink) 17%, var(--titlebar)); transition: transform .24s cubic-bezier(.22,.8,.22,1), background-color .22s ease, border-color .22s ease; }
+.switcher[data-mode='agent'] .indicator { transform: translateX(100%); }
+.switcher .option { height: 24px; padding: 0 4px; font-size: 11px; font-weight: 650; color: var(--muted); border-radius: 5px; gap: 5px; }
+.switcher .option:hover { color: var(--text); background: var(--accentSoft); }
+.switcher .option[aria-checked='true'] { color: var(--text); background: transparent; }
+.glyph { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 4px; transition: background-color .2s ease, color .2s ease; }
+.option[aria-checked='true'] .glyph { color: var(--accentText); background: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .indicator, .glyph { transition: none; } }

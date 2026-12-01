@@ -7,7 +7,7 @@ const MAX_CAPTURE_BYTES = 64 * 1024;
  * Structure follows Pi's transcript contract: system prompts and tool
  * declarations ride on system messages, user/assistant/toolResult entries
  * carry the conversation. Unknown shapes degrade to bounded markers. */
-export function captureRequestPayload(purpose: 'conversation' | 'compaction', transport: string | undefined,
+export function captureRequestPayload(purpose: ModelPayloadCapture['purpose'], transport: string | undefined,
   messages: readonly unknown[]): ModelPayloadCapture {
   const blocks: string[] = [];
   for (const message of messages) blocks.push(renderMessage(message));

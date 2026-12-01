@@ -1,5 +1,6 @@
 /* global window, structuredClone */
 import assert from 'node:assert/strict';
+import { openSshHistory } from './open-ssh-history.mjs';
 
 export async function checkPrivilegeFeedback(page, screenshot) {
   await page.reload(); await page.getByRole('textbox', { name: '给 AI 的消息' }).waitFor();
@@ -15,6 +16,7 @@ export async function checkPrivilegeFeedback(page, screenshot) {
     window.fixture.privilegeSnapshot = snapshot; window.fixture.privilegeTaskId = task.id;
     window.fixture.inject({ type: 'snapshot', value: structuredClone(snapshot) });
   });
+  await openSshHistory(page);
   await page.getByRole('button', { name: /提权反馈回归/u }).click();
   const panel = page.locator('aside[class*="agentPanel"]');
   const feedback = panel.getByRole('status', { name: '提权处理结果' }); await feedback.waitFor();

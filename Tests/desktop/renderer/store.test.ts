@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { AppSnapshot, TaskView } from '@cloudhelm/contracts';
+import type { AppSnapshot, SubagentAgentRecord, TaskView } from '@cloudhelm/contracts';
 import { useUi } from '../../../apps/desktop/src/renderer/store.js';
 
 function conversation(id: string, hostId: string | null, updatedAt: number): TaskView {
@@ -115,6 +115,79 @@ describe('SSH workspace projection', () => {
     useUi.getState().setSnapshot(next);
     expect(useUi.getState().tabs.some((tab) => tab.kind === 'report')).toBe(false);
     expect(useUi.getState().selectedConversationId).not.toBe('a-old');
+  });
+});
+
+describe('temporary auxiliary windows', () => {
+  function subagent(agentId: string, status: SubagentAgentRecord['status']): SubagentAgentRecord {
+    return { agentId, taskId: 'a-new', briefing: '调研', targetHostId: 'a', kind: 'research', status, createdAt: 1 };
+  }
+  it('opens a report as an auxiliary window without stealing the main chat selection', () => {
+    useUi.setState({ layoutMode: 'agent' });
+    useUi.getState().selectConversation('b-chat');
+    useUi.getState().openReport('a-old');
+    expect(useUi.getState().activeAuxTabId).toBe('report:a-old');
+    expect(useUi.getState().activeTabId).toBeNull();
+    expect(useUi.getState().selectedConversationId).toBe('b-chat');
+    expect(useUi.getState().activeHostId).toBe('b');
+  });
+  it('parks a side conversation window and binds it after the first message creates the conversation', () => {
+    useUi.setState({ layoutMode: 'agent' });
+    useUi.getState().selectConversation('b-chat');
+    useUi.getState().openSideChat('a-old');
+    expect(useUi.getState().tabs.find((tab) => tab.kind === 'side-chat')).toMatchObject({ conversationId: 'a-old' });
+    expect(useUi.getState().activeAuxTabId).toBe('side:a-old');
+    expect(useUi.getState().selectedConversationId).toBe('b-chat');
+    useUi.getState().openSideChat(null);
+    const draft = useUi.getState().tabs.filter((tab) => tab.kind === 'side-chat').at(-1);
+    expect(draft).toMatchObject({ conversationId: null });
+    useUi.getState().bindSideChat(draft!.id, 'a-new');
+    expect(useUi.getState().tabs.find((tab) => tab.id === draft!.id)).toMatchObject({ conversationId: 'a-new' });
+  });
+  it('keeps an auxiliary window selected while a middle file editor is active', () => {
+    useUi.setState({ layoutMode: 'agent' });
+    useUi.getState().openSideChat('a-old');
+    useUi.getState().openFileEditor('a', { id: 'file-1', path: '/etc/hosts', text: '', writable: false });
+    expect(useUi.getState().activeTabId).toBe('editor:file-1');
+    expect(useUi.getState().activeAuxTabId).toBe('side:a-old');
+    useUi.getState().closeTab('editor:file-1');
+    expect(useUi.getState().activeAuxTabId).toBe('side:a-old');
+    useUi.getState().closeTab('side:a-old');
+    expect(useUi.getState().activeAuxTabId).toBeNull();
+  });
+  it('drops a side conversation window when its conversation disappears', () => {
+    useUi.getState().openSideChat('a-old');
+    const next = snapshot();
+    next.conversations = next.conversations.filter((item) => item.id !== 'a-old');
+    useUi.getState().setSnapshot(next);
+    expect(useUi.getState().tabs.some((tab) => tab.kind === 'side-chat')).toBe(false);
+  });
+  it('pops the subagent monitor in with a fresh live subagent and closes it when none is left', () => {
+    useUi.setState({ layoutMode: 'agent' });
+    useUi.getState().selectConversation('b-chat');
+    const running = snapshot();
+    running.subagentAgents = [subagent('sa-1', 'running')];
+    useUi.getState().setSnapshot(running);
+    expect(useUi.getState().tabs.some((tab) => tab.kind === 'subagents')).toBe(true);
+    expect(useUi.getState().activeAuxTabId).toBe('aux-subagents');
+    const settled = snapshot();
+    settled.subagentAgents = [subagent('sa-1', 'done')];
+    useUi.getState().setSnapshot(settled);
+    expect(useUi.getState().tabs.some((tab) => tab.kind === 'subagents')).toBe(false);
+    expect(useUi.getState().selectedConversationId).toBe('b-chat');
+  });
+  it('keeps a manually closed monitor closed until a new subagent appears', () => {
+    useUi.setState({ layoutMode: 'agent' });
+    const running = snapshot();
+    running.subagentAgents = [subagent('sa-1', 'running')];
+    useUi.getState().setSnapshot(running);
+    useUi.getState().closeTab('aux-subagents');
+    useUi.getState().setSnapshot(structuredClone(running));
+    expect(useUi.getState().tabs.some((tab) => tab.kind === 'subagents')).toBe(false);
+    const spawned = structuredClone(running);
+    spawned.subagentAgents = [...running.subagentAgents!, subagent('sa-2', 'running')];
+    useUi.getState().setSnapshot(spawned);
+    expect(useUi.getState().tabs.some((tab) => tab.kind === 'subagents')).toBe(true);
   });
 });
 

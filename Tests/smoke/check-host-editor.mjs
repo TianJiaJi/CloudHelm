@@ -2,12 +2,18 @@
 import assert from 'node:assert/strict';
 
 export async function configureHostEditor(page, dialog, screenshot) {
-  assert.equal(await dialog.getByRole('tab').count(), 8);
+  assert.equal(await dialog.getByRole('tab').count(), 7);
   assert.equal(await dialog.getByLabel('认证方式').locator('option[value="agent"]:not([disabled])').count(), 0);
-  await dialog.getByLabel('私钥口令（如有）', { exact: true }).fill('fixture-key-passphrase');
+  const passphrase = dialog.getByLabel('私钥口令（如有）', { exact: true });
+  assert.equal(await passphrase.getAttribute('placeholder'), '未保存；输入后加密保存，连接时也可按请求输入');
+  assert.equal(await dialog.getByLabel('清除已存私钥口令（如有）', { exact: true }).count(), 0, 'An unsaved secret offers no clear control');
+  await passphrase.fill('fixture-key-passphrase');
+  await dialog.getByText('高级认证选项', { exact: true }).click();
+  assert.equal(await dialog.getByLabel('SSH 密码（后备认证）', { exact: true }).getAttribute('placeholder'), '已保存 ••••••••；接收方与用途未变时留空保留，输入可替换');
   await dialog.getByLabel('清除已存SSH 密码（后备认证）', { exact: true }).check();
   await dialog.getByRole('button', { name: '下移私钥', exact: true }).click();
   await dialog.getByRole('tab', { name: '常规', exact: true }).click();
+  await dialog.getByText('分组、备注和跳板机', { exact: true }).click();
   await dialog.getByLabel('分组', { exact: true }).fill('生产环境');
   await dialog.getByLabel('备注', { exact: true }).fill('Synthetic editor acceptance');
   await dialog.getByRole('tab', { name: '连接', exact: true }).click();
@@ -25,6 +31,7 @@ export async function configureHostEditor(page, dialog, screenshot) {
   await proxyPort.pressSequentially('8443');
   assert.equal(await proxyPort.inputValue(), '8443');
   await dialog.getByLabel('代理用户名（可选）').fill('fixture-proxy');
+  assert.equal(await dialog.getByLabel('清除已存代理密码', { exact: true }).count(), 0, 'An unsaved proxy password offers no clear control');
   await dialog.getByLabel('代理密码', { exact: true }).fill('fixture-proxy-password');
   await screenshot('host-editor-proxy.png');
   await dialog.getByRole('tab', { name: '终端与文件', exact: true }).click();

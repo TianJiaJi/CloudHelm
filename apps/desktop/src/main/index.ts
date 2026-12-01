@@ -1,8 +1,15 @@
 import { ReferenceStore } from './reference-store.js';
+import { isBundledSkill, listSkills, setSkillEnabled } from './skill-settings.js';
+import { decideSkillDraft, listSkillDrafts, stageSkillDraft } from './skill-drafts.js';
+import { registerSkillImportIpc } from './skill-import-ipc.js';
+import { registerMcpSettingsIpc } from './mcp-settings.js';
+import { agentMcpEnabled, registerAgentMcpSettingsIpc } from './agent-mcp-settings.js';
+import { subagentResourceSnapshot } from './subagent-resources.js';
 import { acquireProfileLock } from './profile-instance.js';
 import { resumeConversationCleanup } from './conversation-cleanup.js';
 import { DiagnosticLogger, diagnosticSettings } from './diagnostic-logger.js';
 import { DebugReplay } from './debug-replay.js';
+import { DebugDiagnostics } from './debug-diagnostics.js';
 import { join } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -17,10 +24,12 @@ import { registerConversationIpc } from './conversation-ipc.js';
 import { HostConnectionAttempts } from './host-connection-attempts.js';
 import { RuntimeBridge } from './runtime-bridge.js';
 import { HostConnectionTester } from './host-connection-test.js';
+import { registerManualSftpIpc } from './manual-sftp-ipc.js';
+import { registerManualFileIpc } from './manual-file-ipc.js';
 import { AppShutdown } from './app-shutdown.js';
 import { applicationTestWindowPolicy, silenceTestDialogs } from './test-window-policy.js';
-import { appearanceSettings, saveAppearanceSettings, windowBackgroundColor, layoutSettings, saveLayoutSettings } from './ui-settings.js';
-import { RequestBudgetError } from '@cloudhelm/core';
+import { appearanceSettings, saveAppearanceSettings, windowBackgroundColor, layoutSettings, saveLayoutSettings, windowTitleBarOverlay } from './ui-settings.js';
+import { RequestBudgetError, type DiagnosticEvent } from '@cloudhelm/core';
 
 const testWindow = (() => {
   try { return applicationTestWindowPolicy(process.env, app); }
@@ -61,10 +70,24 @@ function restoreLocalSelections(tokens: string[], scopes: LocalScope[]): void {
 }
 
 let debugReplay: DebugReplay | undefined;
+const debugDiagnostics = new DebugDiagnostics(process.env.CLOUDHELM_UNREVIEWED === '1' ? 'unreviewed-launch' : 'enforced');
+
+function skillTaskExists(taskId: string): boolean {
+  try { state.getTask(taskId); return true; } catch { return false; }
+}
 
 function publish(event: AppEvent): void {
   debugReplay?.event(event);
   if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send('cloudhelm:event', event);
+}
+
+/** Push the enabled MCP/skill snapshot to the worker (v1.5 P8). Non-fatal by
+ *  design: a failed push leaves already-spawned subagents on the previous
+ *  snapshot, and the next settings change or startup re-pushes. */
+async function pushSubagentResources(): Promise<void> {
+  if (!runtime || !store) return;
+  try { await runtime.call({ method: 'update-subagent-resources', snapshot: subagentResourceSnapshot(store), mainAgentMcp: agentMcpEnabled(store) }); }
+  catch { /* 推送失败不阻塞设置变更：下次变更或启动时会重新推送 */ }
 }
 
 async function connectHost(hostId: string): Promise<void> {
@@ -100,6 +123,11 @@ async function connectOnce(hostId: string, signal: AbortSignal): Promise<void> {
 }
 
 function registerIpc(): void {
+  ipcMain.handle('cloudhelm:debug-diagnostics', (event, action: Parameters<DesktopAPI['debugDiagnostics']>[0]) => {
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
+      throw new Error('无效的诊断接收方');
+    return debugDiagnostics.control(action);
+  });
   ipcMain.handle('cloudhelm:debug-replay', (event, action: Parameters<DesktopAPI['debugReplay']>[0]) => {
     if (!debugReplay || !window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame)
       throw new Error('无效的调试日志接收方');
@@ -113,11 +141,14 @@ function registerIpc(): void {
   ipcMain.handle('cloudhelm:app-version', () => app.getVersion());
   ipcMain.handle('cloudhelm:add-host', (_event, host: HostDraft, credentials?: Parameters<DesktopAPI['addHost']>[1]) => state.addHost(host, credentials));
   ipcMain.handle('cloudhelm:edit-host', (_event, hostId: string, host: HostDraft, newSecret?: string, credentials?: Parameters<DesktopAPI['editHost']>[3]) => state.editHost(hostId, host, newSecret, credentials));
+  ipcMain.handle('cloudhelm:host-credential-presence', (_event, hostId: string) => state.hostCredentialPresence(hostId));
   ipcMain.handle('cloudhelm:set-host-secret', (_event, hostId: string, secret: string) => {
     state.getHost(hostId);
     state.saveSecret(`host:${hostId}`, secret);
   });
   registerHostSafetyIpc(state, runtime);
+  registerManualSftpIpc(() => window, state, runtime);
+  registerManualFileIpc(() => window, state, runtime);
   ipcMain.handle('cloudhelm:save-profile', (_event, profile: Parameters<DesktopAPI['saveModelProfile']>[0]) => state.saveProfile(profile));
   ipcMain.handle('cloudhelm:save-review-settings', async (_event, settings: Parameters<DesktopAPI['saveReviewSettings']>[0]) => {
     state.saveReviewSettings(settings);
@@ -136,10 +167,59 @@ function registerIpc(): void {
       throw error;
     }
   });
+  registerMcpSettingsIpc(store, () => { void pushSubagentResources(); }, (event) => debugDiagnostics.write(event));
+  registerAgentMcpSettingsIpc(store, () => { void pushSubagentResources(); });
+  // v1.5 P10: settings-driven subagent model. Saving persists the selection
+  // with its own credentialRevision snapshot, then pushes the resolved
+  // override to live tasks (absent profile = inherit the conversation model).
+  // A failed live push pauses tasks so future spawns never run on a stale
+  // model silently, mirroring the reviewer settings failure policy.
+  ipcMain.handle('cloudhelm:save-subagent-model', async (_event, selection: Parameters<DesktopAPI['saveSubagentModel']>[0]) => {
+    state.saveSubagentModel(selection ?? null);
+    const configured = state.subagentModelSelection() ? state.subagentRuntimeProfile({ provider: '', modelId: '', apiKey: '' }) : undefined;
+    const tasks = state.snapshot().conversations;
+    try {
+      for (const task of tasks) {
+        if (!await runtime.call<boolean>({ method: 'has-task', taskId: task.id })) continue;
+        await runtime.call({ method: 'set-subagent-model', taskId: task.id, ...(configured ? { profile: configured } : {}) });
+      }
+    } catch (error) {
+      await Promise.allSettled(tasks.map((task) => runtime.call({ method: 'pause-task', taskId: task.id })));
+      throw error;
+    }
+  });
+  ipcMain.handle('cloudhelm:stop-subagent', (_event, taskId: string, id: string) => {
+    if (typeof taskId !== 'string' || typeof id !== 'string') return;
+    // v1.5 local agents carry the sa- prefix and route to the ledger kill path.
+    if (!id.startsWith('sa-')) return;
+    if (!state.subagentAgentLive(taskId, id)) return;
+    return runtime.call({ method: 'kill-subagent', taskId, agentId: id });
+  });
+  ipcMain.handle('cloudhelm:answer-subagent', (_event, taskId: string, agentId: string, answer: string) => {
+    if (typeof taskId !== 'string' || typeof agentId !== 'string' || typeof answer !== 'string'
+      || !state.subagentAgentNeedsInput(taskId, agentId)) throw new Error('该子代理当前没有待回答的问题');
+    return runtime.call({ method: 'answer-subagent', taskId, answer: { agentId, answer } });
+  });
+  registerSkillImportIpc(() => window, store, () => { publish({ type: 'skill-library-changed' }); void pushSubagentResources(); });
+  ipcMain.handle('cloudhelm:list-skills', () => listSkills(store));
+  ipcMain.handle('cloudhelm:list-skill-drafts', () => listSkillDrafts(store, skillTaskExists));
+  ipcMain.handle('cloudhelm:decide-skill-draft', (_event, input: unknown) => {
+    decideSkillDraft(store, input, skillTaskExists);
+    publish({ type: 'skill-library-changed' });
+    void pushSubagentResources();
+  });
+  ipcMain.handle('cloudhelm:set-skill-enabled', (_event, selection: unknown, enabled: unknown) => {
+    setSkillEnabled(store, selection, enabled);
+    publish({ type: 'skill-library-changed' });
+    void pushSubagentResources();
+  });
   ipcMain.handle('cloudhelm:shortcuts', () => state.shortcuts());
   ipcMain.handle('cloudhelm:save-shortcuts', (_event, settings: Parameters<DesktopAPI['saveShortcuts']>[0]) => state.saveShortcuts(settings));
   ipcMain.handle('cloudhelm:appearance-settings', () => appearanceSettings(store));
-  ipcMain.handle('cloudhelm:save-appearance-settings', (_event, settings: Parameters<DesktopAPI['saveAppearanceSettings']>[0]) => saveAppearanceSettings(store, settings));
+  ipcMain.handle('cloudhelm:save-appearance-settings', (_event, settings: Parameters<DesktopAPI['saveAppearanceSettings']>[0]) => {
+    saveAppearanceSettings(store, settings);
+    updateWindowAppearance();
+  });
   // The renderer preload reads this synchronously before first paint to avoid a theme flash.
   ipcMain.on('cloudhelm:initial-appearance', (event) => { event.returnValue = appearanceSettings(store); });
   ipcMain.handle('cloudhelm:layout-settings', () => layoutSettings(store));
@@ -241,10 +321,20 @@ function macApplicationMenu(): Menu {
   ]);
 }
 
+function updateWindowAppearance(): void {
+  if (!window || window.isDestroyed()) return;
+  const light = !nativeTheme.shouldUseDarkColors;
+  window.setBackgroundColor(windowBackgroundColor(store, light));
+  if (process.platform !== 'darwin') window.setTitleBarOverlay(windowTitleBarOverlay(store, light));
+}
+
 function createWindow(): void {
   window = new BrowserWindow({
     width: 1440, height: 920, minWidth: 980, minHeight: 640,
     backgroundColor: windowBackgroundColor(store, !nativeTheme.shouldUseDarkColors), title: 'CloudHelm',
+    titleBarStyle: 'hidden',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 13, y: 13 } }
+      : { titleBarOverlay: windowTitleBarOverlay(store, !nativeTheme.shouldUseDarkColors) }),
     ...testWindow.options,
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false,
       ...(testWindow.hidden ? { backgroundThrottling: false } : {}) }
@@ -278,9 +368,20 @@ void app.whenReady().then(async () => {
   state = new AppState(store, publish, (operation) => debugReplay?.operation(operation));
   references = new ReferenceStore(store, state);
   const diagnostics = new DiagnosticLogger(diagnosticSettings(!!process.env.ELECTRON_RENDERER_URL, process.env, app.getPath('userData')));
-  diagnostics.write({ event: 'runtime.started', level: 'info' });
+  const logRuntime = (event: DiagnosticEvent): void => { diagnostics.write(event); debugDiagnostics.write(event); };
+  logRuntime({ event: 'runtime.started', level: 'info' });
   runtime = new RuntimeBridge((event) => {
     if (!state.acceptsEvent(event)) return;
+    if (event.type === 'skill-draft-proposed') {
+      try {
+        if (state.getTask(event.taskId).status === 'running') {
+          stageSkillDraft(store, event.taskId, event.draft, isBundledSkill, Date.now(), event.origin);
+          publish({ type: 'skill-library-changed' });
+        }
+      } catch { /* Malformed, late, or duplicate drafts do not enter the library or logs. */ }
+      return;
+    }
+    if (event.type === 'host-status') debugDiagnostics.write({ event: `ssh.${event.status}`, level: 'info' });
     if (event.type === 'terminal-command') debugReplay?.terminalCommand(event);
     if (event.type === 'terminal-command' || event.type === 'terminal-data' || event.type === 'terminal-state') references.record(event);
     state.record(event);
@@ -289,7 +390,7 @@ void app.whenReady().then(async () => {
       && (event.type === 'approval-open' || event.type === 'input-open' || event.type === 'approval-reminder')) {
       new Notification({ title: 'CloudHelm', body: event.type === 'approval-reminder' ? '一项审批已超时，请尽快处理或续期。' : 'AI 需要你处理一项请求。' }).show();
     }
-  }, (taskId, operationId, cursor) => state.readOperationLog(taskId, operationId, cursor), () => { diagnostics.write({ event: 'runtime.stopped', level: 'error' }); state.runtimeStopped(); }, (event) => { diagnostics.write(event); debugReplay?.diagnostic(event); }, (record) => debugReplay?.modelPayload(record), (command) => state.requestBudget(command), (operation) => {
+  }, (taskId, operationId, cursor) => state.readOperationLog(taskId, operationId, cursor), () => { logRuntime({ event: 'runtime.stopped', level: 'error' }); state.runtimeStopped(); }, (event) => { logRuntime(event); debugReplay?.diagnostic(event); }, (record) => debugReplay?.modelPayload(record), (command) => state.requestBudget(command), (operation) => {
     state.commitOperation(operation);
     debugReplay?.operation(operation);
   }, (value) => {
@@ -303,9 +404,13 @@ void app.whenReady().then(async () => {
   await state.normalizeHistoricalQueries(new BashAnalyzer());
   await runtime.call({ method: 'restore-operations', riskBindings: state.hostRiskBindings(), operations: state.snapshot().operations
     .filter(operationNeedsVerification).map(({ id, hostId }) => ({ id, hostId })) });
+  // Subagent sessions read the worker's resource snapshot at spawn; seed it
+  // before any conversation can start one.
+  await pushSubagentResources();
   registerIpc();
   windowsReady = true;
   createWindow();
+  nativeTheme.on('updated', updateWindowAppearance);
   void resumeConversationCleanup(store, join(app.getPath('userData'), 'pi-sessions')).then((pending) => {
     if (pending) console.warn(`CloudHelm: ${pending} local conversation cleanup(s) remain pending`);
   }).catch(() => console.warn('CloudHelm: local conversation cleanup retry deferred'));

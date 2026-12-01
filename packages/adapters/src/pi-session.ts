@@ -20,6 +20,8 @@ import { createAgentSession, createEventBus, DefaultResourceLoader, SettingsMana
 import type { ConversationSession, SessionOptions, SessionProfile } from '@cloudhelm/core';
 import { openSessionStorage } from './pi-session-storage.js';
 import { installSessionModel, isolatedModelRuntime, resolveSessionModel } from './pi-session-model.js';
+import { disposeWithExtensionShutdown, startHeadlessExtensions } from './pi-extension-lifecycle.js';
+import { subagentMcpExtension } from './pi-subagent-resources.js';
 import { description, guidelines } from './pi-extensions/ask-user/prompts.js';
 import { assertUnchangedToolArguments, toPiTool } from './pi-tool-validation.js';
 import { captureRequestPayload } from './pi-request-payload.js';
@@ -51,6 +53,9 @@ export async function createConversationSession(options: SessionOptions): Promis
     } });
     configureWindow(resolveSessionModel(options.profile).model);
     const queryPolicy = new PiQueryPolicy(options);
+    // W4: direct MCP when the task captured attached servers; same extension,
+    // transport and exposure as subagent sessions, and connections stay non-fatal.
+    const mcpExtension = subagentMcpExtension(options.mcpServers ?? []);
     const bus = createEventBus();
     bus.on(ASK_CHANNEL, (data: unknown) => {
       const event = data as AskBridgeEvent;
@@ -60,7 +65,8 @@ export async function createConversationSession(options: SessionOptions): Promis
     const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager: settings, eventBus: bus,
       noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
       systemPrompt: conversationSystemPrompt(options.systemPrompt, options.systemPromptPrefix),
-      extensionFactories: [...queryPolicy.factories(), { name: '@cloudhelm/pi-ask-user', factory: askUser }, {
+      extensionFactories: [...queryPolicy.factories(), ...(mcpExtension ? [mcpExtension] : []),
+        { name: '@cloudhelm/pi-ask-user', factory: askUser }, {
         name: '@cloudhelm/lifecycle', factory: (pi) => {
           pi.on('tool_execution_start', (event) => {
             if (event.parentToolCallId) options.event({ type: 'tool-start', id: event.toolCallId, name: event.toolName,
@@ -86,6 +92,10 @@ export async function createConversationSession(options: SessionOptions): Promis
       tools: queryPolicy.activeNames().map((name) => `+${name}`),
       customTools: options.tools.map(toPiTool) });
     if (modelFallbackMessage) { session.dispose(); throw new Error(modelFallbackMessage); }
+    // Extension events (session_start → direct MCP connect + mcp__ tool
+    // registration) only flow after bindExtensions(); without it the MCP
+    // extension stays inert even though its factory loaded.
+    await startHeadlessExtensions(session);
     const adapter = new PiConversationSession(session, options, queryPolicy, cleanupDirectory, async (profile) => {
       const { model } = await installSessionModel(runtime, profile);
       configureWindow(model);
@@ -109,6 +119,7 @@ class PiConversationSession implements ConversationSession {
   private readonly inputQueue: PiInputQueue;
   private readonly pendingDocuments: Array<MessageDocument | undefined> = [];
   private readonly documents = new Map<string, MessageDocument>();
+  private readonly streamIds = new Map<string, string>();
   private readonly projected = new Set<string>();
   private usageReady = false;
   private switched = false;
@@ -126,7 +137,8 @@ class PiConversationSession implements ConversationSession {
     queryPolicy: PiQueryPolicy, private readonly cleanupDirectory: ReturnType<typeof sessionDirectoryCleanup>,
     private readonly applyModel: (profile: SessionProfile) => Promise<void>) {
     this.lifecycle = new PiLifecycle((value) => options.event({ type: 'lifecycle', value }),
-      new Set([...options.tools.map((tool) => tool.name), 'ask_user', 'codemode', 'tool_search']));
+      new Set([...options.tools.map((tool) => tool.name), 'ask_user', 'codemode', 'tool_search']),
+      (name) => queryPolicy.directMcpAllowed(name));
     this.reasoningStream = new PiReasoningStream((value) => options.event({ type: 'reasoning-progress', value }));
     this.textStream = new PiTextStream((value) => options.event({ type: 'text-progress', value }));
     this.active = { ...options.profile };
@@ -135,6 +147,10 @@ class PiConversationSession implements ConversationSession {
       if (entry.type === 'custom' && entry.customType === 'cloudhelm-message-document') {
         const saved = entry.data as { entryId: string; document: MessageDocument };
         this.documents.set(saved.entryId, saved.document);
+      }
+      if (entry.type === 'custom' && entry.customType === 'cloudhelm-text-stream') {
+        const saved = entry.data as { entryId?: unknown; streamId?: unknown };
+        if (typeof saved.entryId === 'string' && typeof saved.streamId === 'string') this.streamIds.set(saved.entryId, saved.streamId);
       }
     }
     const saved = [...session.sessionManager.getBranch()].reverse().find((entry) => entry.type === 'custom' && entry.customType === 'cloudhelm-thinking');
@@ -173,9 +189,14 @@ class PiConversationSession implements ConversationSession {
     const beforeTool = agent.beforeToolCall;
     agent.beforeToolCall = async (call, signal) => {
       options.assertActive();
-      const schema = toolSchemas.get(call.toolCall.name);
-      if (!schema || !queryPolicy.allowed(call.toolCall.name)) return { block: true, reason: '工具不在当前授权注册表中，未执行。' };
-      assertUnchangedToolArguments(schema, call.toolCall.arguments, call.args);
+      // Direct MCP tools carry server-declared schemas (and pi's resource tools
+      // their own), so only attached-server admission applies; static-registry
+      // tools keep the unchanged-schema pin.
+      if (!queryPolicy.directMcpAllowed(call.toolCall.name)) {
+        const schema = toolSchemas.get(call.toolCall.name);
+        if (!schema || !queryPolicy.allowed(call.toolCall.name)) return { block: true, reason: '工具不在当前授权注册表中，未执行。' };
+        assertUnchangedToolArguments(schema, call.toolCall.arguments, call.args);
+      }
       const asks = call.assistantMessage.content.filter((part) => part.type === 'toolCall'
         && part.name === 'ask_user');
       if (asks.length > 1 || (asks.length && (asks[0]?.type !== 'toolCall' || call.toolCall.name !== asks[0].name))) {
@@ -476,8 +497,11 @@ class PiConversationSession implements ConversationSession {
       this.invalidateCompaction();
       this.reasoningStream.clear();
       this.textStream.clear();
-      this.session.dispose();
-    } finally { void this.cleanupDirectory(); }
+    } finally {
+      // session_shutdown first lets extensions close their resources (MCP
+      // server child processes) before the session and its directory go away.
+      void disposeWithExtensionShutdown(this.session).finally(() => { void this.cleanupDirectory(); });
+    }
   }
 
   project(ending?: { message: object; streamId?: string }): void {
@@ -513,8 +537,16 @@ class PiConversationSession implements ConversationSession {
         : message.content.filter((part) => part.type === 'text').map((part) => part.text).join('');
       const reasoning = message.role === 'assistant' ? reasoningView(message) : undefined;
       const responseStatus = message.role === 'assistant' && ['aborted', 'error', 'length'].includes(message.stopReason) ? 'interrupted' : undefined;
+      let streamId: string | undefined;
+      if (ending?.message === message) streamId = ending?.streamId;
+      else streamId = this.streamIds.get(entry.id);
+      if (ending?.message === message && ending?.streamId && message.role === 'assistant') {
+        // Persist the streamed text identity so a restored session projects stable IDs.
+        this.streamIds.set(entry.id, ending.streamId);
+        this.session.sessionManager.appendCustomEntry('cloudhelm-text-stream', { entryId: entry.id, streamId: ending.streamId });
+      }
       if (text.trim() || reasoning) this.options.event({ type: 'text', value: { entryId: entry.id, reasoning, document,
-        streamId: ending?.message === message ? ending?.streamId : undefined, responseStatus,
+        streamId, responseStatus,
         role: message.role === 'assistant' ? 'agent' : 'user', source: message.role === 'assistant' ? 'assistant' : 'input', text: document ? document.parts.map((part) => part.type === 'text' ? part.text : part.reference.kind === 'terminal' ? '[Terminal]' : '[粘贴文本]').join('') : text, createdAt: message.timestamp,
         model: message.role === 'assistant' ? { provider: message.provider, modelId: message.model } : undefined } });
     }

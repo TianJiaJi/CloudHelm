@@ -20,10 +20,12 @@ function setup() {
   state.record({ type: 'operation', value: { id: 'operation', taskId: task.id, hostId: 'host', kind: 'command',
     preview: 'pwd', status: 'succeeded', effects: 'none', readOnly: true, createdAt: 1 } });
   store.put('message-receipts', 'request', { conversationId: task.id, state: 'sent' });
+  store.put('subagent-agents', 'sa-task', { agentId: 'sa-task', taskId: task.id, briefing: 'synthetic', status: 'done' });
+  store.put('subagent-agents', 'sa-other', { agentId: 'sa-other', taskId: other.id, briefing: 'synthetic', status: 'running' });
   store.appendLog('operation:operation', 'synthetic output\n');
   state.requestBudgets.input(task.id, 'input-request');
   const disk = () => ({
-    records: ['tasks', 'messages', 'operations', 'message-receipts', 'conversation-inputs', 'request-round-inputs', 'conversation-cleanups']
+    records: ['tasks', 'messages', 'operations', 'message-receipts', 'conversation-inputs', 'request-round-inputs', 'conversation-cleanups', 'subagent-agents']
       .map((bucket) => [bucket, store.list(bucket)]),
     reference: store.readReference('reference'), log: store.readLog('operation:operation'),
     budget: store.requestBudgetReceipt(`task:${task.id}`, 'input:input-request')
@@ -113,6 +115,8 @@ describe('E01: atomic conversation record deletion', () => {
     expect(f.store.readLog('operation:operation')).toBe('');
     expect(f.store.get('request-round-inputs', f.task.id)).toBeUndefined();
     expect(f.store.requestBudgetReceipt(`task:${f.task.id}`, 'input:input-request')).toBeUndefined();
+    expect(f.store.get('subagent-agents', 'sa-task')).toBeUndefined();
+    expect(f.store.get('subagent-agents', 'sa-other')).toBeDefined();
     expect(f.store.get('conversation-cleanups', f.task.id)).toMatchObject({ version: 1, taskId: f.task.id, sessionId: f.task.id });
     expect(f.events.filter((event) => event.type === 'snapshot')).toHaveLength(1);
   });

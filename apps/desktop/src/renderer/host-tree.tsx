@@ -3,7 +3,6 @@ import type { HostView, TaskView } from '@cloudhelm/contracts';
 import { useUi } from './store.js';
 import { Icon, statusLabel } from './ui-helpers.js';
 import { openContextMenu, type ContextMenuEntry } from './context-menu.js';
-import { LayoutSwitcher } from './layout-switcher.js';
 import { conversationHostKey, hostLineage } from './host-lineage.js';
 import { registerHostTreeSearch } from './host-tree-actions.js';
 import { SegmentedControl, type SegmentedOption } from './ui/index.js';
@@ -16,8 +15,7 @@ type TreeView = 'all' | 'running' | 'pending';
 const viewOptions: SegmentedOption<TreeView>[] = [{ value: 'all', label: '全部' }, { value: 'running', label: '进行中' }, { value: 'pending', label: '待处理' }];
 
 /**
- * Agent-mode sidebar: the layout switcher at the exact SSH coordinates,
- * search, a status filter, and the host/conversation tree.
+ * Agent-mode sidebar: new task, search, status filters, and conversation history grouped by host.
  */
 export function HostTree({ connecting, appVersion, navigate, connectHost, openHostDialog, hostActions, conversationActions }: {
   connecting: string[]; appVersion: string; navigate(action: () => void): void;
@@ -32,8 +30,8 @@ export function HostTree({ connecting, appVersion, navigate, connectHost, openHo
   const [expandedHosts, setExpandedHosts] = useState<string[]>([]);
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    registerHostTreeSearch(() => search.current?.focus());
-    return () => registerHostTreeSearch(null);
+    registerHostTreeSearch('agent', () => search.current?.focus());
+    return () => registerHostTreeSearch('agent', null);
   }, []);
   const hosts = snapshot?.hosts.filter((host) => !host.archived) ?? [];
   const needle = query.trim().toLowerCase();
@@ -61,13 +59,15 @@ export function HostTree({ connecting, appVersion, navigate, connectHost, openHo
       ? matches(section.host.label, section.host.address, section.host.username) || section.conversations.length > 0
       : section.conversations.length > 0);
   return <aside className={styles.sidebar} aria-label="主机与对话树">
-    <LayoutSwitcher />
-    <input ref={search} className={styles.search} placeholder={`搜索主机与对话 ${isMacPlatform() ? '⌘K' : 'Ctrl+K'}`}
-      aria-label="搜索主机与对话" value={query} onChange={(event) => setQuery(event.target.value)} />
+    <button className={styles.newTask} onClick={() => navigate(() => useUi.getState().newConversation(useUi.getState().activeHostId))}><Icon name="edit" size={16} />新任务</button>
+    <label className={styles.search}><Icon name="search" size={14} />
+      <input ref={search} placeholder="搜索主机与对话" aria-label="搜索主机与对话" value={query} onChange={(event) => setQuery(event.target.value)} />
+      <kbd aria-hidden="true">{isMacPlatform() ? '⌘K' : 'Ctrl+K'}</kbd>
+    </label>
     <div className={styles.filter}>
       <SegmentedControl ariaLabel="过滤视图" size="compact" value={view} onValueChange={(next) => setView(next)} options={viewOptions} />
     </div>
-    <div className={styles.treeHead}><span>主机</span><button title="添加主机" aria-label="添加主机" onClick={openHostDialog}><Icon name="plus" size={13} /></button></div>
+    <div className={styles.treeHead}><span>工作区与对话</span><button title="添加主机" aria-label="添加主机" onClick={openHostDialog}><Icon name="plus" size={13} /></button></div>
     <div className={styles.tree}>
       {sections.map((section) => {
         const lineage = section.host ? hostLineage(section.host, snapshot?.hosts ?? []) : [];
@@ -86,7 +86,7 @@ export function HostTree({ connecting, appVersion, navigate, connectHost, openHo
               </button>
             </div>
             : <div className={styles.sectionLabel}>{section.label}</div>}
-          {open && section.conversations.map((item) => <button key={item.id} className={`${styles.leaf} ${selected === item.id ? styles.selected : ''}`}
+          {open && section.conversations.map((item) => <button key={item.id} className={`${styles.leaf} ${section.host ? styles.nestedLeaf : ''} ${selected === item.id ? styles.selected : ''}`}
             onContextMenu={(event) => openContextMenu(event, conversationActions(item), `${item.goal} 对话操作`)}
             onClick={() => navigate(() => useUi.getState().selectConversation(item.id))}>
             <StatusDot active={WORKING_STATUSES.has(item.status)} />
@@ -98,7 +98,6 @@ export function HostTree({ connecting, appVersion, navigate, connectHost, openHo
       {!sections.length && hosts.length > 0 && <p className={styles.empty}>没有匹配的主机或对话。</p>}
     </div>
     <div className={styles.foot}>
-      <button onClick={() => navigate(() => useUi.getState().newConversation(useUi.getState().activeHostId))}><Icon name="plus" size={13} />新任务</button>
       <button onClick={() => navigate(() => useUi.getState().setSettingsOpen(true))}><Icon name="settings" size={13} />设置</button>
       <small>{appVersion ? `CloudHelm · ${appVersion}` : 'CloudHelm'}</small>
     </div>

@@ -1,5 +1,6 @@
 /* global window, structuredClone */
 import assert from 'node:assert/strict';
+import { openSshHistory } from './open-ssh-history.mjs';
 
 export async function checkErrorControl(page, screenshot) {
   await page.reload();
@@ -20,6 +21,7 @@ export async function checkErrorControl(page, screenshot) {
       return new Promise((resolve, reject) => { window.fixture.finishControl = resolve; window.fixture.failControl = reject; });
     };
   });
+  await openSshHistory(page);
   await page.getByRole('button', { name: /prod 控制权测试/ }).click();
   await composer.fill('保留这条未发送的消息');
   await composer.press('Enter');

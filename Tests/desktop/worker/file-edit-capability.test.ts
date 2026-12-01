@@ -7,7 +7,6 @@ import { createRemoteTools } from '../../../apps/desktop/src/worker/remote-tools
 import { createFileTool } from '../../../apps/desktop/src/worker/file-tool.js';
 import { operationToolResult } from '../../../apps/desktop/src/worker/operation-feedback.js';
 import type { RemoteFileIo } from '../../../apps/desktop/src/worker/remote-file-io.js';
-import { LocalFileAccess } from '../../../apps/desktop/src/worker/local-file-access.js';
 import { executionGuidelines } from '../../../apps/desktop/src/worker/agent-prompt.js';
 import type { RemoteToolDependencies } from '../../../apps/desktop/src/worker/remote-tool-dependencies.js';
 
@@ -18,7 +17,7 @@ function fixture() {
     sha256: 'a'.repeat(64), mode: 0o600, uid: 1, gid: 1 }));
   const ensureTerminal = vi.fn(async () => 'terminal'), runOperation = vi.fn();
   const tools = createRemoteTools({ hosts: [{ id: 'host', label: 'fixture', username: 'user' } as RuntimeHost],
-    localFiles: new LocalFileAccess([]), readRemoteFile, ensureTerminal, runOperation,
+    readRemoteFile, ensureTerminal, runOperation,
     scope: () => ({ taskId: 'task', hostId: 'host', cwd: '/', runAs: 'user', terminalId: 'terminal', terminalGeneration: 1,
       policyRevision: 1, allowedWorkingRoots: [], protectedPaths: [], goal: 'inspect' }) } as unknown as RemoteToolDependencies, {} as SafetyGate);
   return { tools, readRemoteFile, ensureTerminal, runOperation };
@@ -42,7 +41,7 @@ it('routes a whole-file overwrite through the inspected transaction before any w
   });
   const io = { stat: async () => ({ kind: 'file', size: 8, mode: 0o600, uid: 0, gid: 0, mtimeMs: 0 }) } as unknown as RemoteFileIo;
   const file = createFileTool({ hosts: [{ id: 'host', label: 'fixture', username: 'user' } as RuntimeHost],
-    localFiles: new LocalFileAccess([]), ensureTerminal: f.ensureTerminal, runOperation: f.runOperation,
+    ensureTerminal: f.ensureTerminal, runOperation: f.runOperation,
     scope: () => ({ taskId: 'task', hostId: 'host', cwd: '/', runAs: 'user', terminalId: 'terminal', terminalGeneration: 1,
       policyRevision: 1, allowedWorkingRoots: [], protectedPaths: [], goal: 'inspect' }) } as unknown as RemoteToolDependencies,
     {} as SafetyGate, { io });

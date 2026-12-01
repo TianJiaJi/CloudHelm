@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Value } from 'typebox/value';
 import type { SqliteStore } from '@cloudhelm/adapters';
 import { HostDraftSchema, HostCredentialsPatchSchema, validateHostConnectionSettings,
-  type HostDraft, type HostView, type HostCredentials, type HostCredentialsPatch } from '@cloudhelm/contracts';
+  type HostDraft, type HostView, type HostCredentials, type HostCredentialPresence, type HostCredentialsPatch } from '@cloudhelm/contracts';
 
 interface HostSettingsContext {
   hosts: Map<string, HostView>; store: SqliteStore;
@@ -20,6 +20,14 @@ export function readHostCredentials(host: HostView, secret: (key: string) => str
   // Compatibility is purpose-bound. Never reinterpret a key passphrase as a password.
   const legacy = host.auth === 'agent' ? undefined : secret(`host:${host.id}`);
   return legacy === undefined ? {} : host.auth === 'password' ? { password: legacy } : { passphrase: legacy };
+}
+
+/** Presence is the only credential fact that crosses to the renderer: booleans,
+ * never values, so the UI can mask saved secrets without importing them. */
+export function hostCredentialPresence(host: HostView, secret: (key: string) => string | undefined): HostCredentialPresence {
+  const credentials = readHostCredentials(host, secret);
+  return { password: credentials.password !== undefined, passphrase: credentials.passphrase !== undefined,
+    proxyPassword: credentials.proxyPassword !== undefined, x11Cookie: credentials.x11Cookie !== undefined };
 }
 
 function publicDraft(input: HostDraft, hosts: Map<string, HostView>, previous?: HostView): HostDraft {

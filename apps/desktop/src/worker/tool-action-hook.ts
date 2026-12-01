@@ -3,12 +3,10 @@ import type { ActionRecorder } from '@cloudhelm/application';
 import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-export interface JobEventNotification {
-  jobId: string;
-  event: 'finished';
-  exitCode: number | null;
-  durationMs: number;
-}
+export type JobEventNotification =
+  | { jobId: string; event: 'finished'; exitCode: number | null; durationMs: number }
+  | { agentId: string; event: 'subagent finished' }
+  | { agentId: string; event: 'subagent needs input' };
 
 /** Append-only JSONL sink; I/O errors never propagate to the recorded action. */
 export function createJsonlSink(path: string, onIoError?: (error: unknown) => void): ActionEventSink {
@@ -31,18 +29,19 @@ export function withActionRecording(tools: BusinessTool[], options: {
   const { taskId, recorder, jobEvents } = options;
   return tools.map((tool) => ({ ...tool, execute: async (id: string, args: never, signal?: AbortSignal) => {
     const startedAt = Date.now();
+    const params = ['propose_skill', 'delegate_spawn', 'delegate_send', 'delegate_kill', 'delegate_wait', 'delegate_status'].includes(tool.name) ? { content: '[not recorded]' } : args;
     let result: Awaited<ReturnType<BusinessTool['execute']>>;
     try {
       result = await tool.execute(id, args, signal);
     } catch (error) {
-      recorder.record({ taskId, action: tool.name, params: args,
+      recorder.record({ taskId, action: tool.name, params,
         outcome: { status: 'threw', failureKind: error instanceof Error ? error.name : 'error' },
         durationMs: Date.now() - startedAt });
       throw error;
     }
     const pending = jobEvents();
     const details = result.details as { code?: unknown } | undefined;
-    recorder.record({ taskId, action: tool.name, params: args,
+    recorder.record({ taskId, action: tool.name, params,
       outcome: { status: result.isError === true ? 'error' : 'ok',
         failureKind: typeof details?.code === 'string' ? details.code : null },
       durationMs: Date.now() - startedAt });

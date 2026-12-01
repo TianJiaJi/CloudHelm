@@ -1,0 +1,36 @@
+.page { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: auto; padding: 14px clamp(10px, 1.5vw, 22px) 0; background: var(--panel); }
+.page > :not(.table) { flex: none; }
+.head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+.head h2 { margin: 5px 0 0; font-size: 20px; font-weight: 620; }
+.fileActions { display: flex; flex-wrap: wrap; gap: 6px; }
+.fileActions button { white-space: nowrap; }
+.path > label { display: flex; align-items: center; flex: 1; gap: 8px; min-width: 0; white-space: nowrap; }
+.path > label > input { flex: 1; min-width: 0; }
+.path button[aria-label='后退'] svg { transform: rotate(180deg); }
+.path button[aria-label='上一级'] svg { transform: rotate(-90deg); }
+.summary { display: flex; gap: 13px; padding: 8px 2px; color: var(--muted); font-size: 11px; }
+.summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.summary span:last-child { margin-left: auto; }
+.path, .controls { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; min-width: 0; }
+.path > input, .controls > input { flex: 1; min-width: 0; font-size: 12px; }
+.path > input { font-family: Consolas, monospace; }
+.path > button, .controls > button { flex: none; white-space: nowrap; }
+.controls > button[aria-pressed='true'] { color: var(--workspace-ink, var(--text)); }
+.controls > span { flex: none; white-space: nowrap; }
+.currentPath { margin: -2px 0 9px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.currentPath > code { color: var(--text); }
+.table { flex: 1; min-height: 100px; border: 1px solid var(--border); border-radius: 8px; overflow: auto; }
+.columns, .table .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(68px, 18%); align-items: center; gap: 9px; text-align: left; padding: 9px 11px; width: 100%; }
+.columns { position: sticky; top: 0; z-index: 1; background: var(--workbench); color: var(--muted); font-size: 11px; }
+.columns > :last-child, .row > small { text-align: right; }
+.table .row { min-height: 36px; border-radius: 0; border-top: 1px solid var(--border); font-size: 12px; }
+.table .row[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 15%, var(--panel)); }
+.row > span { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; min-width: 0; }
+.row svg { color: var(--muted); }
+button.row svg { color: var(--workspace-ink, var(--muted)); }
+.table > p { padding: 15px; margin: 0; font-size: 12px; color: var(--muted); }
+.status { position: relative; background: var(--workbench); border: 1px solid var(--border); border-radius: 8px; margin: 9px 0; padding: 10px 28px 10px 11px; overflow-wrap: anywhere; font-size: 12px; }
+.status code, .status p { color: var(--muted); }
+.status > button { position: absolute; top: 5px; right: 5px; padding: 4px; }
+.status > ul { max-height: 125px; overflow: auto; margin: 5px 0 0; padding-left: 19px; line-height: 1.65; }
+.status > p { margin: 7px 0 0; }

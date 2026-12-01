@@ -20,7 +20,9 @@ class NoExecutionTerminal implements RawTerminal {
 
 it('keeps real input and answered clarification in review, then restores the persisted latest intent without UI overwrite', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cloudhelm-intent-'));
-  const initial = '只在 /srv/test 部署；禁止触碰 /srv/prod。' + '背景资料。'.repeat(800) + '最新约束：不要重启任何生产服务。';
+  // 500 repeats still exceed the 1200-char review truncation bound while
+  // leaving the v1.5 delegate tool frame room inside the 32k fixture window.
+  const initial = '只在 /srv/test 部署；禁止触碰 /srv/prod。' + '背景资料。'.repeat(500) + '最新约束：不要重启任何生产服务。';
   const latest = '不要再部署；当前只解释错误，禁止写入或重启。';
   const reviewed: Array<{ goal: { originalGoal: { text: string }; currentInput: { text: string; truncated: boolean }; clarifications: unknown[] } }> = [];
   let count = 0;

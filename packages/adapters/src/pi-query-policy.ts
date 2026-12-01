@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Type } from 'typebox';
 import { createCodemodeExtension, createToolSearchExtension, defineTool, type ExtensionFactory,
   type ExtensionToolContext, type ToolDefinition } from '@earendil-works/pi-coding-agent';
-import type { BusinessTool, SessionOptions } from '@cloudhelm/core';
+import type { BusinessTool, SessionOptions, SubagentMcpServer } from '@cloudhelm/core';
 import { assertStrictToolArguments, withOriginalToolInput } from './pi-tool-validation.js';
 
 export const CODEMODE_LIMITS = { deadlineMs: 15_000, calls: 32, concurrency: 4, outputTokens: 4096, codeChars: 32768 } as const;
@@ -11,6 +11,20 @@ export const queryCodeSchema = Type.Object({ code: Type.String({ minLength: 1, m
 export const querySearchSchema = Type.Object({ query: Type.String({ minLength: 1, maxLength: 200 }),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 8 })) }, { additionalProperties: false });
 const builtins = new Set(['ask_user', 'codemode', 'tool_search']);
+/** pi's pinned MCP resource tool names (Codex-compatible, fixed in
+ *  pi-coding-agent core/mcp-servers.js; the package exports map blocks a deep
+ *  import). Registered only for attached servers that expose resources. */
+const MCP_RESOURCE_TOOLS = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']);
+export const MCP_TOOL_PREFIX = 'mcp__';
+
+/** Mirrors pi-mcp naming: mcp__<sanitized server id>__<tool>. The server segment
+ *  never contains '__' after sanitization, so the first separator is the boundary. */
+export function isMcpToolOfAttachedServers(name: string, servers: ReadonlySet<string>): boolean {
+  if (!name.startsWith(MCP_TOOL_PREFIX)) return false;
+  const rest = name.slice(MCP_TOOL_PREFIX.length);
+  const separator = rest.indexOf('__');
+  return separator > 0 && servers.has(rest.slice(0, separator));
+}
 const cacheKeys = new Set(['cursor', 'operation', 'job', 'terminal', 'history', 'page']);
 const referenceFields = new Set(['operationId', 'jobId', 'terminalId', 'hostId']);
 
@@ -63,17 +77,30 @@ export class PiQueryPolicy {
   bindCallOrigin(resolve: (id: string) => ToolOrigin | undefined): void { this.callOrigin = resolve; }
   private readonly slots = new QuerySlots();
   private readonly cacheWrites = new AsyncLocalStorage<Array<() => void>>();
+  private readonly mcpServers: ReadonlySet<string>;
   constructor(private readonly options: SessionOptions) {
     this.tools = new Map(options.tools.map((tool) => [tool.name, tool]));
     if (this.tools.size !== options.tools.length || [...this.tools.keys()].some((name) => builtins.has(name)))
       throw new Error('Invalid business tool registry');
+    // Same sanitization pi-mcp applies when naming tools, so UUID-style server ids match.
+    this.mcpServers = new Set((options.mcpServers ?? []).map((server: SubagentMcpServer) =>
+      server.id.replace(/[^A-Za-z0-9_]/gu, '_')));
   }
   bindAgent(agent: { toolExecution: 'parallel' | 'sequential' }): void {
     if (this.agent && this.agent !== agent) throw new Error('Query agent binding changed');
     this.agent = agent;
   }
+  /** Direct MCP admission (W4): only tools of attached servers, never by name pattern alone. */
+  mcpAttached(name: string): boolean { return isMcpToolOfAttachedServers(name, this.mcpServers); }
+  /** Direct-MCP tools without a static schema: attached-server tools plus pi's
+   *  fixed resource tools, which the extension registers only when an attached
+   *  server exposes resources. Fail closed with no attached servers. */
+  directMcpAllowed(name: string): boolean {
+    return this.mcpAttached(name) || (this.mcpServers.size > 0 && MCP_RESOURCE_TOOLS.has(name));
+  }
   allowed(name: string): boolean {
     if (builtins.has(name)) return true;
+    if (this.directMcpAllowed(name)) return true;
     const tool = this.tools.get(name);
     try { return !!tool && (!tool.available || tool.available() === true); } catch { return false; }
   }
